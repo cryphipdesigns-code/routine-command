@@ -8,10 +8,10 @@ import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
 import { dashboardPreview } from "../data/dashboard-preview";
-import { renderHealthDay } from "./health";
-import { renderOccurrences, renderOperatingHero } from "./operating";
+import { renderHealthDay, renderPhysiology } from "./health";
+import { dashboardTimeline, renderOccurrences, renderOperatingHero } from "./operating";
 
-export function renderToday(state: AppState, preview = false): string {
+export function renderToday(state: AppState, preview = false, fullDay = false): string {
   const habits = activeHabits(state);
   const evaluations = habits.map((habit) => ({
     habit,
@@ -43,29 +43,33 @@ export function renderToday(state: AppState, preview = false): string {
   const example = preview ? dashboardPreview(state.selectedDate) : null;
   const now = example?.now ?? Date.now();
   const displayed = example ? { ...state, occurrences: example.occurrences } : state;
+  const range = dashboardTimeline(state.selectedDate, now, fullDay);
 
   return `
     <div class="view-stack today-view command-today">
+     <div class="command-sheet">
       <header class="command-date-header">
-        <div><p class="command-date">${escapeHtml(formatDayHeading(state.selectedDate))}</p><h1>${isToday(state.selectedDate) ? "Today" : escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(parseDateKey(state.selectedDate)))}</h1></div>
-        <div class="command-day-controls">
-          <div class="command-date-controls" aria-label="Choose date">
-            <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft", 17)}</button>
-          <button class="icon-button date-toolbar-label" data-action="selected-date-today" aria-label="Jump to today">${icon("today", 17)}<strong class="chart-sr-only">${escapeHtml(formatDayHeading(state.selectedDate))}</strong></button>
-            <button class="icon-button" data-action="shift-selected-date" data-amount="1" aria-label="Next day">${icon("chevronRight", 17)}</button>
-          </div>
-          ${preview ? '<span class="command-status">Simulated data</span>' : '<button class="command-status" data-view="settings" data-health-status>Connect Apple Health</button>'}
-        </div>
+        <h1>${isToday(state.selectedDate) ? "Today" : escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(parseDateKey(state.selectedDate)))}</h1>
+        ${preview ? '<span class="command-status">Simulated data</span>' : `<button class="command-status" data-action="health-header" data-health-header>${icon("refreshCw", 16)}<span data-health-status>Connect Apple Health</span></button>`}
       </header>
-      ${preview ? '<div class="preview-notice"><span><strong>Dashboard preview</strong> · Simulated readings and behaviors</span><button data-action="toggle-preview">Exit preview</button></div>' : ""}
-      <section class="operating-hero" data-operating-hero aria-labelledby="operating-title">${renderOperatingHero(displayed, now, preview)}</section>
-      ${preview ? "" : `<div class="command-actions">
-        <button class="primary-button" data-action="add-occurrence" ${habits.length && !isFuture(state.selectedDate) ? "" : "disabled"}>${icon("plus", 17)} Log behavior</button>
-        <button class="secondary-button" data-action="jump-checklist">${icon("check", 17)} Check in ${day.total ? `<small>${day.completed}/${day.total}</small>` : ""}</button>
-        <button class="command-preview-button" data-action="toggle-preview">Preview</button>
-      </div>`}
-      <div class="command-health" ${preview ? "" : "data-health-panel"}>${renderHealthDay(example?.samples ?? [], state.selectedDate, now)}</div>
+      <div class="command-shortcuts">
+        <div class="command-date-controls" aria-label="Choose date">
+          <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft", 15)}</button>
+          <button class="date-toolbar-label" data-action="selected-date-today" aria-label="Jump to today"><strong class="chart-sr-only">${escapeHtml(formatDayHeading(state.selectedDate))}</strong><span aria-hidden="true">${escapeHtml(new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(parseDateKey(state.selectedDate)))}</span></button>
+          <button class="icon-button" data-action="shift-selected-date" data-amount="1" aria-label="Next day">${icon("chevronRight", 15)}</button>
+        </div>
+        ${preview ? '<button class="command-text-button" data-action="toggle-preview">Exit preview</button>' : `<div class="command-actions">
+          <button class="command-text-button" data-action="add-occurrence" ${habits.length && !isFuture(state.selectedDate) ? "" : "disabled"}>${icon("plus", 15)} Log behavior</button>
+          <button class="command-text-button" data-action="jump-checklist">Check in</button>
+        </div>`}
+      </div>
+      <section class="physiology-panel" ${preview ? "" : "data-physiology-panel"} aria-labelledby="physiology-title">${renderPhysiology(example?.samples ?? [], state.selectedDate, now)}</section>
+      <section class="operating-hero" data-operating-hero data-daytime="${range.daytime}" aria-labelledby="operating-title">${renderOperatingHero(displayed, now, preview, fullDay)}</section>
+      <div class="command-health" ${preview ? "" : "data-health-panel"}>${renderHealthDay(example?.samples ?? [], state.selectedDate, now, fullDay)}</div>
       ${renderOccurrences(displayed, now, preview)}
+      <footer class="command-motto"><strong>Earn the lift. Don’t borrow the high.</strong>
+      ${preview ? "<p>Illustrative preview · Simulated data</p>" : '<button class="command-text-button" data-action="toggle-preview">Preview</button>'}</footer>
+     </div>
       ${preview ? "</div>" : `
 
       <section class="daily-progress surface ${secured ? "is-secured" : ""}" aria-labelledby="dayProgressTitle">

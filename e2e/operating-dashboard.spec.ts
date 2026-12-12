@@ -27,8 +27,8 @@ test("opens operating level first, saves corrections and isolates simulated data
   await expect(page.locator(".physiology-panel")).toContainText("SDNN");
   await expect(page.locator(".nutrition-panel")).toContainText("1,840 kcal");
   await expect(page.locator(".macro-bar span")).toHaveCount(3);
-  await page.getByLabel("Hourly detail").selectOption("2");
-  await expect(page.locator("[data-hour-detail='2']")).toBeVisible();
+  await page.getByLabel("Hourly detail").fill("8");
+  await expect(page.locator("[data-hour-detail='8']")).toBeVisible();
   await page.getByRole("button", { name: "Exit preview" }).click();
   await expect(page.locator(".behavior-timeline time")).toHaveCount(1);
   await expect(page.locator(".behavior-timeline")).not.toContainText("Morning run");

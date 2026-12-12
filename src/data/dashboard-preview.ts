@@ -16,6 +16,9 @@ export function dashboardPreview(date: string) {
   add(metric.sleep, 4.25, 6.15, "HKCategoryValueSleepAnalysisAsleepREM", "");
   add(metric.restingHeart, 6, 6, 54, "count/min");
   add(metric.hrv, 5.7, 5.7, 67, "ms");
+  add(metric.sleep, -24.9, -18, "HKCategoryValueSleepAnalysisAsleepCore", "");
+  add(metric.restingHeart, -18, -18, 57, "count/min");
+  add(metric.hrv, -18, -18, 55, "ms");
   const heart = [[51, 63, 57], [54, 66, 61], [65, 131, 102], [58, 100, 71], [60, 86, 76], [61, 81, 70], [63, 90, 73], [64, 83, 72]];
   heart.forEach((values, index) => values.forEach((value, i) => {
     const time = 6 + index + i * 0.18;
@@ -31,13 +34,13 @@ export function dashboardPreview(date: string) {
 
   const events: Array<[string, number, BehaviorOccurrence["direction"], number]> = [
     ["Cold shower", 6.5, "build", 1.5], ["Morning run", 8, "build", 1.8],
-    ["Social scroll", 11.3, "avoid", 1.5], ["Afternoon walk", 12.7, "build", 1.2],
+    ["Social scroll", 11.3, "avoid", 1.5], ["Afternoon walk", 12.7, "build", 1.6],
   ];
   const occurrences = events.map(([habitName, hours, direction, intensity], i): BehaviorOccurrence => ({
     id: `preview-${i}`, habitId: `preview-${i}`, habitName, direction, intensity,
-    occurredAt: at(hours), curve: { ...provisionalCurve, parameters: {
-      ...provisionalCurve.parameters, immediateMinutes: 55, delayedMinutes: 230, magnitude: 15,
-    } },
+    occurredAt: at(hours), curve: { ...provisionalCurve, parameters: i === 3 ? {
+      magnitude: 23, immediateMinutes: 75, delayMinutes: 8, delayedMinutes: 104, decay: 1.5,
+    } : { ...provisionalCurve.parameters, immediateMinutes: 55, delayedMinutes: 230, magnitude: 15 } },
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     offsetMinutes: 0 - new Date(start).getTimezoneOffset(), durationMinutes: i === 1 ? 42 : null,
   }));

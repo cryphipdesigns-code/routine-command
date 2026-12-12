@@ -5,7 +5,7 @@ import { currentPushSubscription, enablePushNotifications, pushSupportMessage, r
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dayName, formatShortDate, parseDateKey, toDateKey, todayKey } from "./domain/dates";
 import { parseAppleHealth, parseHealthJson } from "./domain/health";
-import { curveFields, dayTimeline, provisionalCurve, validCurve } from "./domain/operating";
+import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
 import {
@@ -19,8 +19,8 @@ import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
-import { renderHealthDay, renderHealthSettings, renderHealthStatus } from "./views/health";
-import { localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
+import { renderHealthDay, renderHealthSettings, renderHealthStatus, renderPhysiology } from "./views/health";
+import { dashboardTimeline, localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
 const HABIT_COLORS = [
@@ -35,6 +35,9 @@ const HABIT_COLORS = [
   "#7a5c3e",
   "#65a30d",
 ];
+
+const healthShortcutKey = "routine-command-health-shortcut-v1";
+const healthShortcutLimit = 4 * 1024 * 1024;
 const HABIT_COLOR_NAMES: Record<string, string> = {
   "#3867d6": "Command blue",
   "#0f9f82": "Emerald",
@@ -102,7 +105,10 @@ export class TrackerApp {
   private healthMessage = "";
   private healthPanelRequest = 0;
   private healthLastImport: string | null = null;
+  private healthLastSource: "file" | "shortcut" = "file";
+  private healthShortcutEnabled = false;
   private preview = false;
+  private fullDay = false;
   private occurrenceId: string | null = null;
 
   constructor(
@@ -112,6 +118,9 @@ export class TrackerApp {
   ) {}
 
   start(): void {
+    try {
+      this.healthShortcutEnabled = localStorage.getItem(healthShortcutKey) === "enabled";
+    } catch { /* The Shortcut remains opt-in if browser preferences are inaccessible. */ }
     this.store.refreshCalendarDay();
     this.openNotificationDate();
     this.store.subscribe(() => {
@@ -139,6 +148,7 @@ export class TrackerApp {
       const input = event.target;
       if (!(input instanceof HTMLInputElement)) return;
       if (input.type === "time") this.saveTimeInput(input);
+      if (input.hasAttribute("data-health-hour")) this.selectHealthHour(input.value);
       if (input.closest("#habitForm") && (input.name === "direction" || curveFields.some(({ key }) => key === input.name))) {
         this.updateCurvePreview();
       }
@@ -194,16 +204,18 @@ export class TrackerApp {
     // Pointer and time-input edits can defer a render until after an effect was
     // shown. Keep its actual root so neither the effect nor its timer is lost.
     const state = this.store.snapshot;
-    const context = `${state.activeView}:${state.selectedDate}:${this.preview}`;
+    const context = `${state.activeView}:${state.selectedDate}:${this.preview}:${this.fullDay}`;
     const effects = this.renderedContext === context
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
     const healthPanel = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-health-panel]");
-    this.root.innerHTML = renderShell(state, this.cloudSync.snapshot, this.preview);
+    const physiology = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-physiology-panel]");
+    this.root.innerHTML = renderShell(state, this.cloudSync.snapshot, this.preview, this.fullDay);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
     else void this.refreshHealthPanel();
+    if (physiology) this.root.querySelector("[data-physiology-panel]")?.replaceWith(physiology);
     this.updateHealthStatus();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
@@ -256,7 +268,6 @@ export class TrackerApp {
         this.store.setActiveView(viewButton.dataset.view as AppState["activeView"]);
       }
       window.scrollTo({ top: 0, behavior: "auto" });
-      if (viewButton.hasAttribute("data-health-status")) this.root.querySelector("#apple-health-settings")?.scrollIntoView({ block: "start" });
       return;
     }
 
@@ -267,8 +278,36 @@ export class TrackerApp {
     switch (action) {
       case "toggle-preview":
         this.preview = !this.preview;
+        this.fullDay = false;
         this.render();
         window.scrollTo({ top: 0, behavior: "instant" });
+        break;
+      case "toggle-chart-window":
+        this.fullDay = !this.fullDay;
+        this.render();
+        this.root.querySelector<HTMLButtonElement>('[data-action="toggle-chart-window"]')?.focus({ preventScroll: true });
+        break;
+      case "health-header":
+        if (this.healthShortcutEnabled) this.syncHealthShortcut();
+        else {
+          this.store.setActiveView("settings");
+          this.root.querySelector("#apple-health-settings")?.scrollIntoView({ block: "start" });
+        }
+        break;
+      case "toggle-health-shortcut":
+        try {
+          const enabled = !this.healthShortcutEnabled;
+          if (enabled) localStorage.setItem(healthShortcutKey, "enabled");
+          else localStorage.removeItem(healthShortcutKey);
+          this.healthShortcutEnabled = enabled;
+          this.healthMessage = enabled ? "Shortcut sync enabled on this device." : "Shortcut sync disabled.";
+          void this.refreshHealthPanel();
+        } catch {
+          this.toast("Could not save your Shortcut preference on this device.");
+        }
+        break;
+      case "sync-health-shortcut":
+        this.syncHealthShortcut();
         break;
       case "jump-checklist": {
         const heading = this.root.querySelector<HTMLElement>("#scheduled-title");
@@ -1059,14 +1098,18 @@ export class TrackerApp {
     const state = this.store.snapshot;
     const date = state.activeView === "today" ? state.selectedDate : null;
     try {
-      const { lastImport, samples } = await loadHealthDay(date);
+      const { lastImport, lastSource, samples } = await loadHealthDay(date);
       if (!panel.isConnected || request !== this.healthPanelRequest) return;
       if (date) {
-        panel.innerHTML = renderHealthDay(samples, date);
+        const now = Date.now();
+        panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay);
+        const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
+        if (physiology) physiology.innerHTML = renderPhysiology(samples, date, now);
       } else {
-        panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage);
+        panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
       }
       this.healthLastImport = lastImport;
+      this.healthLastSource = lastSource;
       this.updateHealthStatus();
     } catch {
       if (!date && panel.isConnected && request === this.healthPanelRequest) {
@@ -1077,7 +1120,12 @@ export class TrackerApp {
 
   private updateHealthStatus(): void {
     const label = this.root.querySelector<HTMLElement>("[data-health-status]");
-    if (label) label.textContent = renderHealthStatus(this.healthLastImport);
+    if (label) label.textContent = this.healthBusy ? "Syncing…" : renderHealthStatus(this.healthLastImport, this.healthLastSource, this.healthShortcutEnabled);
+    const button = this.root.querySelector<HTMLButtonElement>("[data-health-header]");
+    if (button) {
+      button.disabled = this.healthBusy;
+      button.setAttribute("aria-label", this.healthShortcutEnabled ? "Sync Apple Health" : "Connect Apple Health");
+    }
   }
 
   private updateOperatingClock(): void {
@@ -1086,20 +1134,30 @@ export class TrackerApp {
     if (!hero) return;
     const now = Date.now();
     const state = this.store.snapshot;
-    hero.innerHTML = renderOperatingHero(state, now);
+    const timeline = dashboardTimeline(state.selectedDate, now, this.fullDay);
+    const previous = hero.dataset.daytime;
+    hero.innerHTML = renderOperatingHero(state, now, false, this.fullDay);
+    hero.dataset.daytime = String(timeline.daytime);
+    if (previous !== hero.dataset.daytime) {
+      void this.refreshHealthPanel();
+      return;
+    }
     const line = this.root.querySelector(".health-day-chart .chart-now");
     if (line) {
-      const x = String(plotX(dayTimeline(state.selectedDate).fraction(now)));
+      const x = String(plotX(timeline.fraction(now)));
       line.setAttribute("x1", x);
       line.setAttribute("x2", x);
     }
   }
 
   private selectHealthHour(value: string): void {
-    const select = this.root.querySelector<HTMLSelectElement>("[data-health-hour]");
-    if (!select) return;
-    select.value = value;
-    this.root.querySelectorAll<HTMLElement>("[data-hour-detail]").forEach(item => { item.hidden = item.dataset.hourDetail !== value; });
+    const slider = this.root.querySelector<HTMLInputElement>("[data-health-hour]");
+    if (!slider) return;
+    slider.value = value;
+    this.root.querySelectorAll<HTMLElement>("[data-hour-detail]").forEach(item => {
+      item.hidden = item.dataset.hourDetail !== value;
+      if (!item.hidden) slider.setAttribute("aria-valuetext", item.querySelector("header span")?.textContent ?? "");
+    });
     this.root.querySelectorAll(".heart-bar").forEach(bar => { bar.classList.toggle("selected", bar.getAttribute("data-hour") === value); });
   }
 
@@ -1107,6 +1165,7 @@ export class TrackerApp {
     if (this.healthBusy) return;
     this.healthBusy = true;
     this.healthMessage = progress;
+    this.updateHealthStatus();
     const panel = this.root.querySelector("[data-health-panel]");
     panel?.querySelectorAll("button").forEach(button => { button.disabled = true; });
     const status = panel?.querySelector(".health-message");
@@ -1114,11 +1173,39 @@ export class TrackerApp {
     try {
       this.healthMessage = await action();
     } catch {
-      this.healthMessage = "Could not complete the health file operation. Check local storage and try again.";
+      this.healthMessage = "Could not save health data. Check local storage and try again.";
     } finally {
       this.healthBusy = false;
+      this.updateHealthStatus();
       await this.refreshHealthPanel();
+      if (this.store.snapshot.activeView === "today") this.toast(this.healthMessage);
     }
+  }
+
+  private syncHealthShortcut(): void {
+    if (!this.healthShortcutEnabled) return;
+    void this.runHealthAction("Reading from this iPhone’s clipboard…", async () => {
+      let transfer: string;
+      try {
+        // Safari may display its native Paste control for a Shortcut's clipboard.
+        transfer = await navigator.clipboard.readText();
+      } catch {
+        return "Allow Paste to import the readings prepared by your Shortcut.";
+      }
+      if (!transfer.trim()) return "Run the Routine Command Health Shortcut, then tap Sync again.";
+      if (transfer.length > healthShortcutLimit) return "Use a shorter time window in your Shortcut and sync again.";
+      const now = new Date().toISOString();
+      let samples;
+      try {
+        samples = parseHealthJson(transfer, now, true);
+      } catch {
+        return "The clipboard doesn’t contain a Routine Command Health transfer.";
+      }
+      if (!samples.length) return "The Shortcut found no health readings in its time window.";
+      const { added, revised } = await saveHealthSamples(samples, now, "shortcut");
+      const summary = added ? `Synced ${added} new ${added === 1 ? "sample" : "samples"}.` : "Health is up to date.";
+      return revised ? `${summary} Updated ${revised} ${revised === 1 ? "record" : "records"}.` : summary;
+    });
   }
 
   private importHealthFile(file: File, backup: boolean): void {

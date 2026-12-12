@@ -15,10 +15,10 @@ const navigation: Array<{ id: ViewId; label: string; kicker: string }> = [
   { id: "settings", label: "Settings", kicker: "Preferences" },
 ];
 
-export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = false): string {
+export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = false, fullDay = false): string {
   const automaticCompact = state.habits.filter((habit) => !habit.archivedAt).length >= 6;
   return `
-    <div class="app-frame ${automaticCompact ? "compact-mode" : ""}">
+    <div class="app-frame ${state.activeView === "today" ? "dashboard-shell" : ""} ${automaticCompact ? "compact-mode" : ""}">
       <aside class="sidebar">
         <div class="brand">
           <span class="brand-mark"><i></i><i></i><i></i></span>
@@ -40,7 +40,7 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = 
           <div class="brand compact"><span class="brand-mark"><i></i><i></i><i></i></span><strong>Routine Command</strong></div>
           <button class="icon-button" data-view="settings" aria-label="Settings">${icon("settings", 20)}</button>
         </header>
-        <div class="view-container">${renderActiveView(state, sync, preview)}</div>
+        <div class="view-container">${renderActiveView(state, sync, preview, fullDay)}</div>
       </main>
       <nav class="bottom-nav" aria-label="Primary navigation">
         ${navigation
@@ -61,10 +61,10 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = 
   `;
 }
 
-function renderActiveView(state: AppState, sync: CloudSyncSnapshot, preview: boolean): string {
+function renderActiveView(state: AppState, sync: CloudSyncSnapshot, preview: boolean, fullDay: boolean): string {
   switch (state.activeView) {
     case "today":
-      return renderToday(state, preview);
+      return renderToday(state, preview, fullDay);
     case "review":
       return renderReview(state);
     case "trends":

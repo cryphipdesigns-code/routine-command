@@ -147,11 +147,12 @@ function stringRecord(input: unknown): input is Attributes {
     Object.values(input).every(value => typeof value === "string");
 }
 
-export function parseHealthJson(text: string, importedAt: string): HealthSample[] {
+export function parseHealthJson(text: string, importedAt: string, shortcutOnly = false): HealthSample[] {
   const data = JSON.parse(text);
   if (!["routine-command-health", "routine-command-health-transfer"].includes(data?.format) ||
     data.version !== 1 || !Array.isArray(data.samples)) throw new Error("Expected a health backup or transfer.");
   const transfer = data.format === "routine-command-health-transfer";
+  if (shortcutOnly && !transfer) throw new Error("Expected a Shortcut transfer.");
   return data.samples.map((input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("Invalid health record.");
     const record = input as Partial<HealthSample>;
@@ -240,8 +241,8 @@ function bestCumulative(records: HealthSample[], start: number, end: number) {
     .sort((a, b) => b.covered - a.covered || (b.value ?? -1) - (a.value ?? -1))[0]?.value ?? null;
 }
 
-function sleepMinutes(records: HealthSample[], start: number, end: number) {
-  const totals = [...bySource(records).values()].map(source => {
+function sleepForDay(records: HealthSample[], start: number, end: number) {
+  const totals = [...bySource(records)].map(([key, source]) => {
     const asleep = source.filter(record => /(?:Asleep(?:Unspecified|Core|Deep|REM)?|^[1345]$)$/.test(record.attributes.value ?? ""))
       .sort((a, b) => a.start - b.start);
     const sessions: Array<{ start: number; end: number; asleep: number }> = [];
@@ -255,10 +256,11 @@ function sleepMinutes(records: HealthSample[], start: number, end: number) {
         last.end = stop;
       }
     }
-    return sessions.filter(session => session.end > start && session.end <= end)
+    const minutes = sessions.filter(session => session.end > start && session.end <= end)
       .reduce((total, session) => total + session.asleep / minute, 0);
+    return { key, minutes };
   });
-  return Math.max(0, ...totals) || null;
+  return totals.filter(total => total.minutes > 0).sort((a, b) => b.minutes - a.minutes)[0];
 }
 
 export function summarizeHealthDay(samples: HealthSample[], date: string, now = Date.now()) {
@@ -308,9 +310,11 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   const steps = bestCumulative(byType(metric.steps), start, cutoff);
   const exercise = bestCumulative(workouts, start, cutoff);
   const hrv = during(byType(metric.hrv)).at(-1);
+  const sleep = sleepForDay(byType(metric.sleep), start, cutoff);
   return {
     latest, buckets, sources: [...new Set(heartRates.map(sampleSource))],
-    sleep: sleepMinutes(byType(metric.sleep), start, cutoff),
+    sleep: sleep?.minutes ?? null,
+    sleepSource: sleep?.key,
     restingHeart: during(byType(metric.restingHeart)).at(-1),
     hrv,
     hrvMethod: hrv?.metadata.some(([key, value]) => /method/i.test(key) && /rmssd/i.test(value)) ? "RMSSD" : "SDNN",

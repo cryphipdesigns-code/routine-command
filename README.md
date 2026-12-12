@@ -178,17 +178,33 @@ Apple Health XML does not reliably identify edits under a new ID or deleted
 records. To remove those stale records, clear local health history and import a
 fresh export.
 
-### iPhone Shortcut file handoff
+### iPhone Shortcut sync
 
-Use **Find Health Samples** in Shortcuts for a small recent window (start with
-Heart Rate and the last 48 hours). In **Repeat with Each**, build a Dictionary
-per sample with the fields below. Format sample dates as ISO 8601 including the
-offset (`yyyy-MM-dd'T'HH:mm:ssXXX`). Use the action’s sample details for each
-value, unit, and source. If the action lacks a type or source detail, verify it in
-Health before assigning a source. Preserve creation date, device, and UUID when
-Shortcuts exposes them. Add each dictionary to a list and put that list in the
-`samples` field of the outer Dictionary. Save the JSON as a file in **On My iPhone**
-and select it from **Settings → Apple Health → Import Shortcut JSON or restore backup**.
+Routine Command can ingest a recent Apple Health batch from a Shortcut using the
+iPhone clipboard. The one-time setup takes place in the Shortcuts app and
+**Settings → Apple Health**. After setup, daily use requires no export or file.
+
+1. In Shortcuts on your iPhone, create a Shortcut named **Routine Command Health**.
+2. Add **Find Health Samples**. Start with **Heart Rate** and a **Start Date is
+   in the last 48 hours** filter. Give the Shortcut permission to read from Health
+   when iOS asks. A rolling window means a late upload can include recent missed data.
+3. Add **Repeat with Each** over the found health samples. Format the sample’s
+   start and end dates as ISO 8601 with their offsets
+   (custom format `yyyy-MM-dd'T'HH:mm:ssXXX`). Create a **Dictionary** for each
+   reading using the fields below. Use the sample details for source, value, and
+   unit. Add the dictionary to a variable named **Samples**.
+4. After the repeat, create the outer **Dictionary** with `version` set to the
+   number `1`, `format` set to the text below, and `samples` containing your
+   **Samples** variable. Convert the dictionary to JSON text with **Get Text from Input**.
+5. Use **Copy to Clipboard** on the JSON text. Turn on **Local Only**. Set
+   **Expire At** to a reasonable deadline after the scheduled run. Keep
+   samples out of Shortcut URLs and leave iCloud storage out of the handoff.
+6. In Routine Command, open **Settings → Apple Health → Enable**. Run your Shortcut
+   once. Return to Routine Command and tap **Sync Apple Health** at the top of
+   Today. If iOS displays its paste control, tap **Paste**.
+7. After that first import succeeds, add a **Time of Day** personal automation in
+   Shortcuts to run **Routine Command Health**. Choose **Run Immediately** if offered.
+   The automation prepares the batch. The in-app Sync button imports it.
 
 ```json
 {
@@ -205,9 +221,15 @@ and select it from **Settings → Apple Health → Import Shortcut JSON or resto
 }
 ```
 
-The app-side interface is tested. Actual Edge and MyFitnessPal availability,
-locked device extraction and background transfer into the installed PWA need
-on-device validation. Test first with the phone unlocked, check the file’s
-sample source and time in Today, then run the Shortcut from a Time of Day
-automation with the phone locked and compare the file timestamp and contents.
-The current file handoff still requires selecting the file in Routine Command.
+Add other **Find Health Samples** actions and repeat the same mapping for the
+types your iPhone exposes. Use `HKQuantityTypeIdentifierDietaryEnergyConsumed`
+with `kcal` for dietary energy and `HKQuantityTypeIdentifierStepCount` with
+`count` for steps. Preserve creation date, device, and UUID when Shortcuts
+provides them. Keep the payload below 4 MiB by shortening the rolling window
+if needed.
+
+Verify on your iPhone while unlocked first. Check the reading and source in
+Today. Then lock the phone for a scheduled run, unlock it, and tap Sync. Native
+Health permissions and source availability determine which readings are exported.
+This connection stays in your browser storage and can be disabled independently
+of habit sync. Keep the XML route for larger historical imports.

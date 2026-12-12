@@ -10,6 +10,7 @@ const importKey = "last-import";
 interface ImportStatus {
   id: typeof importKey;
   importedAt: string;
+  source?: "file" | "shortcut";
 }
 
 async function transaction<T>(
@@ -46,11 +47,15 @@ export function loadHealthDay(date: string | null) {
     const status = store.get(importKey) as IDBRequest<ImportStatus | undefined>;
     const bounds = date ? dayTimeline(date) : null;
     const samples = bounds ? store.index("start").getAll(IDBKeyRange.bound(bounds.start - 48 * hour, bounds.end, false, true)) as IDBRequest<HealthSample[]> : null;
-    return () => ({ lastImport: status.result?.importedAt ?? null, samples: samples?.result ?? [] });
+    return () => ({
+      lastImport: status.result?.importedAt ?? null,
+      lastSource: status.result?.source ?? "file",
+      samples: samples?.result ?? [],
+    });
   });
 }
 
-export function saveHealthSamples(samples: HealthSample[], importedAt: string) {
+export function saveHealthSamples(samples: HealthSample[], importedAt: string, source: "file" | "shortcut" = "file") {
   return transaction("readwrite", store => {
     let added = 0;
     let revised = 0;
@@ -76,7 +81,7 @@ export function saveHealthSamples(samples: HealthSample[], importedAt: string) {
         }
       };
     }
-    store.put({ id: importKey, importedAt } satisfies ImportStatus);
+    store.put({ id: importKey, importedAt, source } satisfies ImportStatus);
     return () => ({ added, revised });
   });
 }
