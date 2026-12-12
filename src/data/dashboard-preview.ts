@@ -39,7 +39,7 @@ export function dashboardPreview(date: string) {
       ...provisionalCurve.parameters, immediateMinutes: 55, delayedMinutes: 230, magnitude: 15,
     } },
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    offsetMinutes: -new Date(start).getTimezoneOffset(), durationMinutes: i === 1 ? 42 : null,
+    offsetMinutes: 0 - new Date(start).getTimezoneOffset(), durationMinutes: i === 1 ? 42 : null,
   }));
   return { now, samples, occurrences };
 }

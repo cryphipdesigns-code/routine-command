@@ -519,7 +519,7 @@ function occurrenceTiming(time: Date) {
   return {
     occurredAt: time.toISOString(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    offsetMinutes: -time.getTimezoneOffset(),
+    offsetMinutes: 0 - time.getTimezoneOffset(),
   };
 }
 
