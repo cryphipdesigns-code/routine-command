@@ -347,6 +347,7 @@ test("keeps mobile navigation fixed and avoids horizontal overflow", async ({ pa
 });
 
 test("captures optional exercise details and preserves them after reload", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-10-05T18:00:00Z"));
   await page.goto("/");
   const exercise = page.locator(".habit-check", { hasText: "Exercise" });
   await exercise.getByText("Workout details").click();
@@ -369,6 +370,7 @@ test("captures optional exercise details and preserves them after reload", async
 
 test("keeps the exercise time control inside its mobile column", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("mobile"), "Mobile layout check");
+  await page.clock.setFixedTime(new Date("2026-10-05T18:00:00Z"));
   await page.goto("/");
   const exercise = page.locator(".habit-check", { hasText: "Exercise" });
   await exercise.getByText("Workout details").click();

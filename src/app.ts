@@ -1,10 +1,11 @@
-import type { AppState, Comparator, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
+import type { AppState, Comparator, CurveParameters, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
 import { CloudSyncController, type CloudSyncSnapshot } from "./data/cloud-sync";
 import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSamples } from "./data/health-repository";
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dayName, formatShortDate, parseDateKey, toDateKey, todayKey } from "./domain/dates";
-import { parseAppleHealth, parseHealthBackup } from "./domain/health";
+import { parseAppleHealth, parseHealthJson } from "./domain/health";
+import { curveFields, dayTimeline, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
 import {
@@ -18,7 +19,8 @@ import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
-import { renderHealthDay, renderHealthSettings } from "./views/health";
+import { renderHealthDay, renderHealthSettings, renderHealthStatus } from "./views/health";
+import { localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
 const HABIT_COLORS = [
@@ -99,6 +101,9 @@ export class TrackerApp {
   private healthBusy = false;
   private healthMessage = "";
   private healthPanelRequest = 0;
+  private healthLastImport: string | null = null;
+  private preview = false;
+  private occurrenceId: string | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -131,7 +136,12 @@ export class TrackerApp {
     window.addEventListener("pointerup", finishPointer);
     window.addEventListener("pointercancel", finishPointer);
     this.root.addEventListener("input", (event) => {
-      if (event.target instanceof HTMLInputElement && event.target.type === "time") this.saveTimeInput(event.target);
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement)) return;
+      if (input.type === "time") this.saveTimeInput(input);
+      if (input.closest("#habitForm") && (input.name === "direction" || curveFields.some(({ key }) => key === input.name))) {
+        this.updateCurvePreview();
+      }
     });
     this.root.addEventListener("focusout", (event) => {
       if (event.target instanceof HTMLInputElement && event.target.type === "time") {
@@ -165,6 +175,7 @@ export class TrackerApp {
     void this.updateAppBadge();
     void this.updatePushDeviceStatus();
     this.refreshCalendar();
+    window.setInterval(() => { if (document.visibilityState === "visible") this.updateOperatingClock(); }, 30_000);
   }
 
   private render(): void {
@@ -183,16 +194,17 @@ export class TrackerApp {
     // Pointer and time-input edits can defer a render until after an effect was
     // shown. Keep its actual root so neither the effect nor its timer is lost.
     const state = this.store.snapshot;
-    const context = `${state.activeView}:${state.selectedDate}`;
+    const context = `${state.activeView}:${state.selectedDate}:${this.preview}`;
     const effects = this.renderedContext === context
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
     const healthPanel = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-health-panel]");
-    this.root.innerHTML = renderShell(this.store.snapshot, this.cloudSync.snapshot);
+    this.root.innerHTML = renderShell(state, this.cloudSync.snapshot, this.preview);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
     else void this.refreshHealthPanel();
+    this.updateHealthStatus();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
       const details = this.root.querySelector<HTMLDetailsElement>(
@@ -204,6 +216,7 @@ export class TrackerApp {
     this.renderPushDeviceStatus();
     if (this.modalHabitId !== null) this.showHabitModal(this.modalHabitId || undefined);
     if (this.exceptionContext) this.showExceptionModal();
+    if (this.occurrenceId !== null) this.showOccurrence();
   }
 
   private editingTime(): boolean {
@@ -221,6 +234,7 @@ export class TrackerApp {
 
   private refreshCalendar(): void {
     this.store.refreshCalendarDay();
+    this.updateOperatingClock();
     void this.updateAppBadge();
     if (this.calendarTimer !== null) window.clearTimeout(this.calendarTimer);
     const midnight = new Date();
@@ -234,12 +248,15 @@ export class TrackerApp {
     if (viewButton?.dataset.view) {
       this.modalHabitId = null;
       this.exceptionContext = null;
+      this.occurrenceId = null;
+      this.preview = false;
       if (viewButton.dataset.view === "today") this.store.openToday();
       else {
         this.store.refreshCalendarDay();
         this.store.setActiveView(viewButton.dataset.view as AppState["activeView"]);
       }
       window.scrollTo({ top: 0, behavior: "auto" });
+      if (viewButton.hasAttribute("data-health-status")) this.root.querySelector("#apple-health-settings")?.scrollIntoView({ block: "start" });
       return;
     }
 
@@ -248,6 +265,32 @@ export class TrackerApp {
     const action = button.dataset.action;
 
     switch (action) {
+      case "toggle-preview":
+        this.preview = !this.preview;
+        this.render();
+        window.scrollTo({ top: 0, behavior: "instant" });
+        break;
+      case "jump-checklist": {
+        const heading = this.root.querySelector<HTMLElement>("#scheduled-title");
+        heading?.scrollIntoView({ block: "start" });
+        heading?.focus({ preventScroll: true });
+        break;
+      }
+      case "add-occurrence":
+      case "edit-occurrence":
+        this.occurrenceId = button.dataset.eventId ?? "";
+        this.showOccurrence();
+        break;
+      case "delete-occurrence":
+        if (this.occurrenceId && window.confirm("Delete this timed occurrence?")) {
+          const id = this.occurrenceId;
+          this.closeModal();
+          this.store.removeOccurrence(id);
+        }
+        break;
+      case "select-health-hour":
+        if (button.dataset.hour !== undefined) this.selectHealthHour(button.dataset.hour);
+        break;
       case "day-receipt":
         if (isDaySecured(this.store.snapshot, this.store.snapshot.selectedDate)) this.showDayReceipt();
         break;
@@ -541,6 +584,10 @@ export class TrackerApp {
 
   private handleChange(event: Event): void {
     const input = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+    if (input.matches("[data-health-hour]")) {
+      this.selectHealthHour(input.value);
+      return;
+    }
     if (input instanceof HTMLInputElement && input.type === "time") {
       this.saveTimeInput(input);
       return;
@@ -763,6 +810,45 @@ export class TrackerApp {
         .then((verified) => this.toast(verified ? "Signed in and synced" : "Code could not be verified"));
       return;
     }
+    if (form.matches("#occurrenceForm")) {
+      event.preventDefault();
+      const data = new FormData(form);
+      const id = this.occurrenceId || undefined;
+      const when = String(data.get("when") ?? "");
+      const previous = this.store.snapshot.occurrences?.find(item => item.id === id);
+      const original = previous ? new Date(previous.occurredAt) : null;
+      const time = original && localTimestamp(original) === when ? original : new Date(when);
+      this.occurrenceId = null;
+      if (!this.store.saveOccurrence(String(data.get("habitId") ?? ""), time, Number(data.get("intensity")), numberOrNull(data.get("duration")), id)) {
+        this.occurrenceId = id ?? "";
+        this.toast("Choose a valid time and intensity.");
+        return;
+      }
+      this.closeModal();
+      this.toast("Occurrence saved");
+      return;
+    }
+    if (form.matches("#healthExportForm")) {
+      event.preventDefault();
+      const data = new FormData(form);
+      const from = String(data.get("from"));
+      const through = String(data.get("through"));
+      const format = (event.submitter as HTMLButtonElement | null)?.value;
+      void this.runHealthAction("Preparing export…", async () => {
+        if (from > through) return "Choose a valid date range.";
+        const samples = await exportHealthSamples(from, through);
+        if (!samples.length) return "No health records in this date range.";
+        if (format === "csv") {
+          const cell = (value: string) => `"${value.replace(/^[\s]*[=+\-@]/, match => "'" + match).replace(/"/g, '""')}"`;
+          const rows = samples.map(sample => [sample.attributes.type ?? "", sample.attributes.startDate ?? "", sample.attributes.endDate ?? "",
+            sample.attributes.value ?? "", sample.attributes.unit ?? "", sample.attributes.sourceName ?? "",
+            JSON.stringify(sample.attributes), JSON.stringify(sample.metadata), JSON.stringify(sample.workoutDetails ?? []), sample.importedAt].map(cell).join(","));
+          this.downloadFile(["type,start,end,value,unit,source,attributes,metadata,workout_details,imported_at", ...rows].join("\r\n"), "routine-command-health.csv", "text/csv");
+        } else this.downloadBackup({ format: "routine-command-health", version: 1, samples }, "routine-command-health");
+        return `Exported ${samples.length} health samples.`;
+      });
+      return;
+    }
     if (!form.matches("#habitForm")) return;
     event.preventDefault();
     const data = new FormData(form);
@@ -773,6 +859,11 @@ export class TrackerApp {
     const maximum = numberOrNull(data.get("targetMax"));
     const name = String(data.get("name") ?? "").trim();
     const startDate = String(data.get("startDate") ?? "").trim();
+    const curve = this.readCurve(data);
+    if (!validCurve(curve)) {
+      this.toast("Adjust the curve so the delayed peak is 40 points or less.");
+      return;
+    }
 
     if (!name) {
       this.toast("Give the habit a name");
@@ -805,6 +896,7 @@ export class TrackerApp {
       comparator,
       targetMin: minimum,
       targetMax: maximum,
+      curve,
     };
     this.modalHabitId = null;
     this.store.upsertHabit(draft);
@@ -826,8 +918,34 @@ export class TrackerApp {
   private closeModal(): void {
     this.modalHabitId = null;
     this.exceptionContext = null;
+    this.occurrenceId = null;
     const root = this.root.querySelector<HTMLElement>("#modalRoot");
     if (root) root.innerHTML = "";
+  }
+
+  private showOccurrence(): void {
+    const root = this.root.querySelector<HTMLElement>("#modalRoot");
+    if (!root) return;
+    const state = this.store.snapshot;
+    const occurrence = state.occurrences?.find(item => item.id === this.occurrenceId);
+    if (this.occurrenceId && !occurrence) return;
+    root.innerHTML = renderOccurrenceEditor(state, occurrence);
+    queueMicrotask(() => root.querySelector<HTMLElement>('select, input')?.focus());
+  }
+
+  private readCurve(data: FormData): CurveParameters {
+    return Object.fromEntries(curveFields.map(({ key }) => [key, numberOrNull(data.get(key))])) as unknown as CurveParameters;
+  }
+
+  private updateCurvePreview(): void {
+    const form = this.root.querySelector<HTMLFormElement>("#habitForm");
+    const target = form?.querySelector<HTMLElement>("[data-curve-preview]");
+    if (!form || !target) return;
+    const data = new FormData(form);
+    const curve = this.readCurve(data);
+    target.innerHTML = validCurve(curve)
+      ? renderCurvePreview(curve, data.get("direction") === "avoid" ? "avoid" : "build")
+      : '<p class="field-hint">Choose valid settings with a delayed peak at or below 40 points.</p>';
   }
 
   private showExceptionModal(): void {
@@ -883,6 +1001,7 @@ export class TrackerApp {
           <fieldset class="form-group"><div class="legend-row"><legend>Scheduled days</legend><span><button type="button" data-action="all-weekdays">Weekdays</button><button type="button" data-action="every-day">Every day</button></span></div><div class="weekday-picker">${[0, 1, 2, 3, 4, 5, 6].map((day) => `<label><input type="checkbox" name="weekdays" value="${day}" ${weekdays.includes(day) ? "checked" : ""}/><span>${dayName(day, "narrow")}</span></label>`).join("")}</div></fieldset>
           <label class="field"><span>Start / resume date <small>Optional</small></span><input type="date" name="startDate" min="${todayKey()}" value="${startDate}"/><small class="field-hint">${activeRule ? "Choose a future date to pause this habit until then. Leave blank to keep it active." : "Leave blank to begin today."}</small></label>
           <label class="optional-toggle" style="--habit-preview:${habit?.color ?? HABIT_COLORS[0]}"><span><strong>Optional habit</strong><small>Track it without lowering adherence when it is missed.</small></span><input type="checkbox" name="optional" ${habit?.optional ? "checked" : ""}/><i></i></label>
+          ${renderCurveEditor((habit?.curve ?? provisionalCurve).parameters, direction, !habit?.curve || habit.curve.id === provisionalCurve.id)}
           <fieldset class="form-group"><legend>Style</legend><div class="style-picker"><div class="color-picker">${HABIT_COLORS.map((color) => `<label style="--choice:${color}" title="${HABIT_COLOR_NAMES[color]}"><input type="radio" name="color" value="${color}" aria-label="${HABIT_COLOR_NAMES[color]}" ${color === (habit?.color ?? HABIT_COLORS[0]) ? "checked" : ""}/><span></span></label>`).join("")}</div><div class="icon-picker">${HABIT_ICONS.map((item) => `<label title="${HABIT_ICON_NAMES[item]}"><input type="radio" name="icon" value="${item}" aria-label="${HABIT_ICON_NAMES[item]}" ${item === (habit?.icon ?? "target") ? "checked" : ""}/><span>${icon(item, 19)}</span></label>`).join("")}</div></div></fieldset>
           ${habit ? '<p class="version-note">Earlier records keep their original rules. A future start date pauses this habit until that day.</p>' : ""}
           <footer><button type="button" class="secondary-button" data-action="close-modal">Cancel</button><button type="submit" class="primary-button">${habit ? "Save changes" : "Add habit"}</button></footer>
@@ -909,12 +1028,15 @@ export class TrackerApp {
   }
 
   private downloadBackup(data: unknown, filename: string): void {
-    const payload = JSON.stringify(data, null, 2);
-    const blob = new Blob([payload], { type: "application/json" });
+    this.downloadFile(JSON.stringify(data, null, 2), `${filename}-${todayKey()}.json`, "application/json");
+  }
+
+  private downloadFile(payload: string, filename: string, type: string): void {
+    const blob = new Blob([payload], { type });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${filename}-${todayKey()}.json`;
+    link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -940,16 +1062,45 @@ export class TrackerApp {
       const { lastImport, samples } = await loadHealthDay(date);
       if (!panel.isConnected || request !== this.healthPanelRequest) return;
       if (date) {
-        panel.hidden = !lastImport;
-        panel.innerHTML = lastImport ? renderHealthDay(samples, date) : "";
+        panel.innerHTML = renderHealthDay(samples, date);
       } else {
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage);
       }
+      this.healthLastImport = lastImport;
+      this.updateHealthStatus();
     } catch {
       if (!date && panel.isConnected && request === this.healthPanelRequest) {
         panel.innerHTML = '<h2>Apple Health</h2><p class="settings-note">Local health storage is unavailable in this browser.</p>';
       }
     }
+  }
+
+  private updateHealthStatus(): void {
+    const label = this.root.querySelector<HTMLElement>("[data-health-status]");
+    if (label) label.textContent = renderHealthStatus(this.healthLastImport);
+  }
+
+  private updateOperatingClock(): void {
+    if (this.preview) return;
+    const hero = this.root.querySelector<HTMLElement>("[data-operating-hero]");
+    if (!hero) return;
+    const now = Date.now();
+    const state = this.store.snapshot;
+    hero.innerHTML = renderOperatingHero(state, now);
+    const line = this.root.querySelector(".health-day-chart .chart-now");
+    if (line) {
+      const x = String(plotX(dayTimeline(state.selectedDate).fraction(now)));
+      line.setAttribute("x1", x);
+      line.setAttribute("x2", x);
+    }
+  }
+
+  private selectHealthHour(value: string): void {
+    const select = this.root.querySelector<HTMLSelectElement>("[data-health-hour]");
+    if (!select) return;
+    select.value = value;
+    this.root.querySelectorAll<HTMLElement>("[data-hour-detail]").forEach(item => { item.hidden = item.dataset.hourDetail !== value; });
+    this.root.querySelectorAll(".heart-bar").forEach(bar => { bar.classList.toggle("selected", bar.getAttribute("data-hour") === value); });
   }
 
   private async runHealthAction(progress: string, action: () => Promise<string>): Promise<void> {
@@ -972,21 +1123,18 @@ export class TrackerApp {
 
   private importHealthFile(file: File, backup: boolean): void {
     void this.runHealthAction(backup ? "Restoring health backup…" : "Reading Apple Health export…", async () => {
-      if (!backup && file.size > 32 * 1024 * 1024) {
-        return "This XML is over the 32 MB import limit.";
-      }
       const importedAt = new Date().toISOString();
-      const text = await file.text();
       let result;
       try {
-        result = backup ? { samples: parseHealthBackup(text), skipped: 0 } : parseAppleHealth(text, importedAt);
+        result = backup ? { samples: parseHealthJson(await file.text(), importedAt), skipped: 0 } : await parseAppleHealth(file, importedAt);
       } catch {
-        return backup ? "Choose a valid Routine Command health backup." : "Choose a valid export.xml from Apple Health.";
+        return backup ? "Choose a valid Routine Command backup or Shortcut transfer." : "Choose a valid export.xml from Apple Health.";
       }
       const skipped = result.skipped ? ` ${result.skipped} invalid or unsupported-unit records skipped.` : "";
       if (!result.samples.length) return `No supported samples found.${skipped}`;
-      const added = await saveHealthSamples(result.samples, importedAt);
-      return `Added ${added} samples. ${result.samples.length - added} already stored.${skipped}`;
+      const { added, revised } = await saveHealthSamples(result.samples, importedAt);
+      const corrections = revised ? ` Updated ${revised} source revisions.` : "";
+      return `Added ${added} samples. ${Math.max(0, result.samples.length - added - revised)} already stored.${corrections}${skipped}`;
     });
   }
 

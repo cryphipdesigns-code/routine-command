@@ -5,6 +5,33 @@ export type HabitDirection = "build" | "avoid";
 export type Comparator = "checked" | "gte" | "lte" | "between" | "exact";
 export type LogSource = "manual" | "apple-health" | "health-connect" | "import";
 
+export interface CurveParameters {
+  magnitude: number;
+  immediateMinutes: number;
+  delayMinutes: number;
+  delayedMinutes: number;
+  decay: number;
+}
+
+export interface CurveVersion {
+  id: string;
+  parameters: CurveParameters;
+}
+
+export interface BehaviorOccurrence {
+  id: string;
+  habitId: string;
+  habitName: string;
+  direction: HabitDirection;
+  occurredAt: string;
+  timezone: string;
+  offsetMinutes: number;
+  intensity: number;
+  durationMinutes: number | null;
+  curve: CurveVersion;
+  logId?: string;
+}
+
 export interface ExerciseDetails {
   activityType: string;
   durationMinutes: number | null;
@@ -24,6 +51,7 @@ export interface Habit {
   sortOrder: number;
   createdAt: string;
   archivedAt: string | null;
+  curve?: CurveVersion;
 }
 
 export interface HabitRule {
@@ -119,6 +147,7 @@ export interface AppState {
   exceptions: HabitDayException[];
   checkins: DailyCheckin[];
   settings: UserSettings;
+  occurrences?: BehaviorOccurrence[];
 }
 
 export type DayStatus =
@@ -159,4 +188,5 @@ export interface HabitDraft {
   comparator: Comparator;
   targetMin: number | null;
   targetMax: number | null;
+  curve?: CurveParameters;
 }

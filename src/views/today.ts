@@ -5,10 +5,13 @@ import { momentumSummary } from "../domain/momentum";
 import { dayProgress } from "../domain/day-progress";
 import { formatSignalTime, timeSignalStatus } from "../domain/signals";
 import { escapeHtml, formatPercent, icon } from "../ui";
-import { activeHabits, emptyState, pageIntro, statusText } from "./shared";
+import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
+import { dashboardPreview } from "../data/dashboard-preview";
+import { renderHealthDay } from "./health";
+import { renderOccurrences, renderOperatingHero } from "./operating";
 
-export function renderToday(state: AppState): string {
+export function renderToday(state: AppState, preview = false): string {
   const habits = activeHabits(state);
   const evaluations = habits.map((habit) => ({
     habit,
@@ -37,26 +40,33 @@ export function renderToday(state: AppState): string {
     : day.avoidUnconfirmed ? `${day.avoidUnconfirmed} Avoid ${day.avoidUnconfirmed === 1 ? "habit to confirm" : "habits to confirm"} at day’s end. Not counted in your action badge.`
     : day.avoidOffTarget ? "Avoid result recorded honestly. A slip is not a secured day; the next choice still counts."
     : scheduled.length ? "Optional habits and Daily Signals never block a secured day." : "No habits are scheduled for this day.";
-  const heading = isToday(state.selectedDate) ? "Today" : formatDayHeading(state.selectedDate);
+  const example = preview ? dashboardPreview(state.selectedDate) : null;
+  const now = example?.now ?? Date.now();
+  const displayed = example ? { ...state, occurrences: example.occurrences } : state;
 
   return `
-    <div class="view-stack today-view">
-      ${pageIntro({
-        eyebrow: isToday(state.selectedDate) ? "Your day" : "Daily record",
-        title: heading,
-        copy: isToday(state.selectedDate)
-          ? "Earn the lift. Don’t borrow the high."
-          : "Review or update this day without changing the plan.",
-      })}
-
-      <section class="date-toolbar surface compact-surface" aria-label="Choose date">
-        <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft")}</button>
-        <button class="date-toolbar-label" data-action="selected-date-today">
-          <strong>${escapeHtml(formatDayHeading(state.selectedDate))}</strong>
-          <span>${isToday(state.selectedDate) ? "Today" : "Jump to today"}</span>
-        </button>
-        <button class="icon-button" data-action="shift-selected-date" data-amount="1" aria-label="Next day">${icon("chevronRight")}</button>
-      </section>
+    <div class="view-stack today-view command-today">
+      <header class="command-date-header">
+        <div><p class="command-date">${escapeHtml(formatDayHeading(state.selectedDate))}</p><h1>${isToday(state.selectedDate) ? "Today" : escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(parseDateKey(state.selectedDate)))}</h1></div>
+        <div class="command-day-controls">
+          <div class="command-date-controls" aria-label="Choose date">
+            <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft", 17)}</button>
+          <button class="icon-button date-toolbar-label" data-action="selected-date-today" aria-label="Jump to today">${icon("today", 17)}<strong class="chart-sr-only">${escapeHtml(formatDayHeading(state.selectedDate))}</strong></button>
+            <button class="icon-button" data-action="shift-selected-date" data-amount="1" aria-label="Next day">${icon("chevronRight", 17)}</button>
+          </div>
+          ${preview ? '<span class="command-status">Simulated data</span>' : '<button class="command-status" data-view="settings" data-health-status>Connect Apple Health</button>'}
+        </div>
+      </header>
+      ${preview ? '<div class="preview-notice"><span><strong>Dashboard preview</strong> · Simulated readings and behaviors</span><button data-action="toggle-preview">Exit preview</button></div>' : ""}
+      <section class="operating-hero" data-operating-hero aria-labelledby="operating-title">${renderOperatingHero(displayed, now, preview)}</section>
+      ${preview ? "" : `<div class="command-actions">
+        <button class="primary-button" data-action="add-occurrence" ${habits.length && !isFuture(state.selectedDate) ? "" : "disabled"}>${icon("plus", 17)} Log behavior</button>
+        <button class="secondary-button" data-action="jump-checklist">${icon("check", 17)} Check in ${day.total ? `<small>${day.completed}/${day.total}</small>` : ""}</button>
+        <button class="command-preview-button" data-action="toggle-preview">Preview</button>
+      </div>`}
+      <div class="command-health" ${preview ? "" : "data-health-panel"}>${renderHealthDay(example?.samples ?? [], state.selectedDate, now)}</div>
+      ${renderOccurrences(displayed, now, preview)}
+      ${preview ? "</div>" : `
 
       <section class="daily-progress surface ${secured ? "is-secured" : ""}" aria-labelledby="dayProgressTitle">
         <div class="progress-ring" style="--progress: ${Math.round(progress * 360)}deg" role="progressbar" aria-label="Required habits confirmed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}">
@@ -75,9 +85,9 @@ export function renderToday(state: AppState): string {
         </div>
       </section>
 
-      <section class="section-block">
+      <section class="section-block" id="scheduled-checklist">
         <div class="section-heading">
-          <div><p class="eyebrow">Habits</p><h2>Scheduled today</h2></div>
+          <div><p class="eyebrow">Daily check-ins</p><h2 id="scheduled-title" tabindex="-1">Scheduled today</h2></div>
           <span class="section-count">${scheduled.length}</span>
         </div>
         <div class="habit-checklist">
@@ -98,8 +108,6 @@ export function renderToday(state: AppState): string {
 
       ${renderSignals(state)}
 
-      <section class="section-block" data-health-panel hidden></section>
-
       ${
         normalResting.length
           ? `<details class="surface resting-panel">
@@ -114,7 +122,7 @@ export function renderToday(state: AppState): string {
       ${habits.length ? `<footer class="today-plan-footer">
         <button class="secondary-button" data-action="day-exception">${icon("today", 18)} Exceptions</button>
       </footer>` : ""}
-    </div>
+    </div>`}
   `;
 }
 

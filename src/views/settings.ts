@@ -65,7 +65,7 @@ export function renderSettings(state: AppState, sync: CloudSyncSnapshot): string
           <p class="settings-note">Imports replace your habits, Daily Signals, and settings after validation.</p>
         </div>
 
-        <section class="section-block settings-card health-settings" data-health-panel>
+        <section class="section-block settings-card health-settings" id="apple-health-settings" data-health-panel>
           <h2>Apple Health</h2>
           <p class="settings-note">Checking local health storage…</p>
         </section>
@@ -75,6 +75,7 @@ export function renderSettings(state: AppState, sync: CloudSyncSnapshot): string
         <div><strong>Reset Routine Command</strong><span>Erase local habit history and Daily Signals, and restore the example habits.</span></div>
         <button class="danger-button" data-action="reset-data">Reset local data</button>
       </section>
+      ${import.meta.env.VITE_BUILD_SHA ? `<small class="settings-note">Build ${escapeHtml(import.meta.env.VITE_BUILD_SHA.slice(0, 8))}</small>` : ""}
     </div>
   `;
 }

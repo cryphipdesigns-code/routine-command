@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./dashboard.css";
 import { TrackerApp } from "./app";
 import { CloudSyncController } from "./data/cloud-sync";
 import { IndexedDbStateRepository } from "./data/repository";
@@ -7,6 +8,7 @@ import { TrackerStore } from "./state/store";
 async function start(): Promise<void> {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Routine Command application root is missing.");
+  root.dataset.build = import.meta.env.VITE_BUILD_SHA || "local";
 
   const store = new TrackerStore(new IndexedDbStateRepository());
   await store.initialize();

@@ -1,4 +1,5 @@
-import { healthDayBounds, type HealthSample } from "../domain/health";
+import { sampleEnd, sourceRevision, type HealthSample } from "../domain/health";
+import { dayTimeline, hour } from "../domain/operating";
 
 // Health records are outside the app snapshot, which is mirrored to local
 // storage and sent to Supabase for signed-in users.
@@ -43,7 +44,8 @@ async function transaction<T>(
 export function loadHealthDay(date: string | null) {
   return transaction("readonly", store => {
     const status = store.get(importKey) as IDBRequest<ImportStatus | undefined>;
-    const samples = date ? store.index("start").getAll(IDBKeyRange.bound(...healthDayBounds(date), false, true)) as IDBRequest<HealthSample[]> : null;
+    const bounds = date ? dayTimeline(date) : null;
+    const samples = bounds ? store.index("start").getAll(IDBKeyRange.bound(bounds.start - 48 * hour, bounds.end, false, true)) as IDBRequest<HealthSample[]> : null;
     return () => ({ lastImport: status.result?.importedAt ?? null, samples: samples?.result ?? [] });
   });
 }
@@ -51,22 +53,40 @@ export function loadHealthDay(date: string | null) {
 export function saveHealthSamples(samples: HealthSample[], importedAt: string) {
   return transaction("readwrite", store => {
     let added = 0;
+    let revised = 0;
+    const corrections = new Map<string, HealthSample>();
     for (const sample of samples) {
+      if (sample.attributes.uuid && Number.isFinite(sourceRevision(sample))) {
+        const known = corrections.get(sample.id);
+        if (!known || sourceRevision(sample) > sourceRevision(known)) corrections.set(sample.id, sample);
+      }
       const request = store.add(sample);
       request.onsuccess = () => added++;
       request.onerror = event => {
         if (request.error?.name === "ConstraintError") event.preventDefault();
       };
     }
+    for (const sample of corrections.values()) {
+      const request = store.get(sample.id) as IDBRequest<HealthSample | undefined>;
+      request.onsuccess = () => {
+        const existing = request.result;
+        if (existing && sourceRevision(sample) > sourceRevision(existing)) {
+          store.put(sample);
+          revised++;
+        }
+      };
+    }
     store.put({ id: importKey, importedAt } satisfies ImportStatus);
-    return () => added;
+    return () => ({ added, revised });
   });
 }
 
-export function exportHealthSamples() {
+export function exportHealthSamples(from?: string, through?: string) {
   return transaction("readonly", store => {
     const request = store.index("start").getAll() as IDBRequest<HealthSample[]>;
-    return () => request.result;
+    return () => request.result.filter(sample =>
+      (!from || sampleEnd(sample) >= dayTimeline(from).start) &&
+      (!through || sample.start < dayTimeline(through).end));
   });
 }
 

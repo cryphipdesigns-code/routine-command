@@ -1,8 +1,8 @@
 # Routine Command
 
-Routine Command is a mobile-first habit and daily wellbeing app. It borrows the calm,
-glass-panel visual language of the Command apps while keeping its habit logic,
-storage, and source code completely separate from Cash Command and Reef Command.
+Routine Command follows the theoretical effects of recorded Build and Avoid
+behaviors throughout the day. Today shows those effects on a zero-centered
+timeline alongside measured Apple Health data and daily adherence.
 
 ## Included in the MVP
 
@@ -26,6 +26,8 @@ storage, and source code completely separate from Cash Command and Reef Command.
 - Configurable direct/relentless original challenges with short, sourced motivational quotes
 - Build-only action badges; separate Avoid confirmations at day's end
 - Persistent secured-day ring and an acknowledged completion receipt
+- Theoretical operating-level chart, editable curves and timed occurrences
+- Local Apple Health import, independent health data backup and dashboard preview
 
 The app starts with editable daily yes/no habits for **15 min Read**,
 **15 min Read Bible**, **BOM**, and **Cold**, alongside the existing examples.
@@ -122,19 +124,90 @@ limits each cloud record to its authenticated owner. Authentication sessions use
 first-party cookies so supported iPhones retain sign-in when the app is added to
 the Home Screen.
 
-## Apple Health file import
+## Operating level
+
+**Earn the lift. Don’t borrow the high.** A Build occurrence dips first and lifts
+later. A recorded Avoid occurrence has the opposite sign. Successfully staying
+clear adds no occurrence. The displayed level sums timestamped behavior effects
+and can carry across midnight. The dashed line projects the remaining effects of
+already recorded behavior. The chart keeps a fixed ±40 point axis. The reported
+value includes any effect beyond the chart limits.
+
+In **Habits → Edit → Operating-level curve**, adjust the immediate magnitude,
+immediate duration, gap, delayed duration, and decay. In each phase, with
+elapsed fraction `u`, the magnitude is `peak × (1 − u)^decay`. Its area is
+`peak × duration / (decay + 1)`. The delayed peak is therefore
+`immediate peak × immediate duration / delayed duration` for equal opposing
+areas. The initial 12-point curve decays over 35 minutes, waits 15 minutes, and
+has a 300-minute delayed phase (exponent 1.5). These are provisional defaults.
+
+Current-day Build completions, Avoid slips, and positive numeric entries gain an
+occurrence at the time of logging. **Log behavior** adds repeat or backdated
+occurrences without changing the daily check-in. Edit an occurrence on the
+timeline to correct time, intensity or recorded duration. Intensity scales both
+phases. Recorded session duration is context. Each occurrence stores its own curve
+version, timestamp, time zone and offset. Existing date-based records without
+confirmed occurrence times continue to count toward adherence.
+
+## Apple Health import
 
 In Health on iPhone, open your profile and tap **Export All Health Data**.
-Unzip the export in Files and select `export.xml` (up to 32 MiB) under
-**Settings → Apple Health → Import Apple Health XML**. This is a manual import.
-Today shows heart rate ranges from the source with the latest reading on the
-selected date and lists individual dietary energy entries. Day boundaries
-follow the viewing device. The original timestamps, offsets, units, and
-reported metadata stay with each saved sample.
+Unzip in Files and select `export.xml` under **Settings → Apple Health**.
+The importer streams XML and retains the supported records in memory for one
+atomic save. It accepts heart rate, resting HR, SDNN HRV, sleep stages, steps,
+active and basal energy, workouts, dietary energy and nutrients, respiratory
+rate, oxygen saturation, weight, and Apple exercise time. Original timestamps,
+offsets, units, and metadata stay with the sample. Historical days use the
+viewing device’s time zone, and sleep is credited to the date a sleep session ends.
+
+The dashboard uses one source per step or workout total. For overlapping
+intervals from that source it prioritizes finer intervals and prorates uncovered
+parts of longer intervals. Heart rate ranges use the latest recorded source.
+Dietary energy and macros use one source per day. Net energy requires active and
+basal energy from the same device, ≥95% basal time coverage through the same
+window, and recorded intake. Nutrition exports may summarize a meal at a
+source-assigned time. Exercise minutes use reported workout duration.
 
 Health data is stored locally in this browser, outside Supabase and the habit
-backup. Use **Export health backup** to save a separate JSON file and
-**Restore health backup** to merge those samples into another browser.
-Repeat imports skip known sample IDs or matching record details when an ID
-is absent. Source edits and deletions that change record identity require
-deleting local health history and importing a fresh export.
+backup. Use **Export health backup** for a full JSON copy, **Export a date range**
+for selective JSON or CSV, and **Import Shortcut JSON or restore backup** to
+merge JSON samples into another browser.
+Repeat imports skip known sample IDs or matching record details. A sample with
+the same UUID and a newer explicit `modifiedDate` updates the saved record.
+Apple Health XML does not reliably identify edits under a new ID or deleted
+records. To remove those stale records, clear local health history and import a
+fresh export.
+
+### iPhone Shortcut file handoff
+
+Use **Find Health Samples** in Shortcuts for a small recent window (start with
+Heart Rate and the last 48 hours). In **Repeat with Each**, build a Dictionary
+per sample with the fields below. Format sample dates as ISO 8601 including the
+offset (`yyyy-MM-dd'T'HH:mm:ssXXX`). Use the action’s sample details for each
+value, unit, and source. If the action lacks a type or source detail, verify it in
+Health before assigning a source. Preserve creation date, device, and UUID when
+Shortcuts exposes them. Add each dictionary to a list and put that list in the
+`samples` field of the outer Dictionary. Save the JSON as a file in **On My iPhone**
+and select it from **Settings → Apple Health → Import Shortcut JSON or restore backup**.
+
+```json
+{
+  "format": "routine-command-health-transfer",
+  "version": 1,
+  "samples": [{
+    "type": "HKQuantityTypeIdentifierHeartRate",
+    "sourceName": "Example watch",
+    "startDate": "2026-12-12T09:30:00-08:00",
+    "endDate": "2026-12-12T09:30:00-08:00",
+    "value": "72",
+    "unit": "count/min"
+  }]
+}
+```
+
+The app-side interface is tested. Actual Edge and MyFitnessPal availability,
+locked device extraction and background transfer into the installed PWA need
+on-device validation. Test first with the phone unlocked, check the file’s
+sample source and time in Today, then run the Shortcut from a Time of Day
+automation with the phone locked and compare the file timestamp and contents.
+The current file handoff still requires selecting the file in Routine Command.

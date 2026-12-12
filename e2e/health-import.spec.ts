@@ -93,7 +93,8 @@ test("imports, reviews, and restores local Apple Health samples independently of
   await settingsPanel.getByRole("button", { name: "Delete health history" }).click();
   await expect(fileStatus).toHaveText("Local health history deleted.");
   await today.click();
-  await expect(panel).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("No heart rate readings for this date.");
   await settings.click();
   await settingsPanel.locator("#healthBackupFile").setInputFiles({
     name: "health.json", mimeType: "application/json", buffer: backup,
@@ -102,4 +103,65 @@ test("imports, reviews, and restores local Apple Health samples independently of
   await today.click();
   await expect(panel).toContainText("80 bpm");
   await expect(page.getByRole("button", { name: "Undo Sunlight", exact: true })).toBeVisible();
+});
+
+test("drives the whole dashboard from imported data, applies newer UUID revisions, and exports a date range", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-02T22:15:00Z"));
+  await page.goto("/");
+  const settings = page.locator('[data-view="settings"]:visible').first();
+  const today = page.locator('[data-view="today"]:visible').first();
+  const health = page.locator(".health-settings");
+  const status = health.getByRole("status");
+  const date = "2026-11-02";
+  const prefix = "HKQuantityTypeIdentifier";
+  const quantity = (name: string, start: string, end: string, unit: string, value: number, extra = "") =>
+    `<Record type="${prefix}${name}" startDate="${start}" endDate="${end}" unit="${unit}" value="${value}" sourceName="Fixture" ${extra}/>`;
+  const at = (time: string) => `${date} ${time}:00 -0800`;
+  const points = [
+    quantity("HeartRate", at("13:30"), at("13:30"), "count/min", 72, 'uuid="fixture-heart"'),
+    quantity("RestingHeartRate", at("06:00"), at("06:00"), "count/min", 54),
+    quantity("HeartRateVariabilitySDNN", at("06:00"), at("06:00"), "ms", 67),
+    quantity("BasalEnergyBurned", at("00:00"), at("14:15"), "kcal", 1180),
+    quantity("ActiveEnergyBurned", at("06:00"), at("14:00"), "kcal", 660),
+    quantity("StepCount", at("06:00"), at("14:00"), "count", 8420),
+    quantity("DietaryEnergyConsumed", at("12:45"), at("12:45"), "kcal", 1650),
+    quantity("DietaryProtein", at("12:45"), at("12:45"), "g", 118),
+    quantity("DietaryCarbohydrates", at("12:45"), at("12:45"), "g", 184),
+    quantity("DietaryFatTotal", at("12:45"), at("12:45"), "g", 48),
+    `<Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-11-01 22:30:00 -0800" endDate="${at("06:12")}" sourceName="Fixture" value="HKCategoryValueSleepAnalysisAsleepCore"/>`,
+    `<Workout workoutActivityType="HKWorkoutActivityTypeRunning" sourceName="Fixture" startDate="${at("08:00")}" endDate="${at("08:42")}" duration="42" durationUnit="min"/>`,
+  ];
+  await settings.click();
+  await health.locator("#appleHealthFile").setInputFiles({ name: "export.xml", mimeType: "application/xml", buffer: appleExport(points.join("")) });
+  await expect(status).toContainText("Added 12 samples.");
+  const payload = {
+    format: "routine-command-health-transfer", version: 1, samples: [{
+      type: heart, sourceName: "Fixture", uuid: "fixture-heart", startDate: at("13:30"), endDate: at("13:30"),
+      modifiedDate: at("14:00"), value: "75", unit: "count/min",
+    }],
+  };
+  const json = Buffer.from(JSON.stringify(payload));
+  await health.locator("#healthBackupFile").setInputFiles({ name: "shortcut.json", mimeType: "application/json", buffer: json });
+  await expect(status).toContainText("Updated 1 source revisions.");
+  await health.locator("#healthBackupFile").setInputFiles({ name: "shortcut.json", mimeType: "application/json", buffer: json });
+  await expect(status).toHaveText("Added 0 samples. 1 already stored.");
+
+  await today.click();
+  await expect(page.locator(".heart-reading")).toContainText("75 bpm");
+  await expect(page.locator(".physiology-panel")).toContainText("7h 42m");
+  await expect(page.locator(".physiology-panel")).toContainText("54 bpm");
+  await expect(page.locator(".nutrition-panel")).toContainText("-190 kcal");
+  await expect(page.locator(".nutrition-panel")).toContainText("8,420");
+  await expect(page.locator(".nutrition-panel")).toContainText("42 min");
+  await expect(page.locator(".macro-bar span")).toHaveCount(3);
+
+  await settings.click();
+  await health.getByText("Export a date range").click();
+  await health.getByLabel("From", { exact: true }).fill(date);
+  await health.getByLabel("Through", { exact: true }).fill(date);
+  const download = page.waitForEvent("download");
+  await health.getByRole("button", { name: "CSV", exact: true }).click();
+  const csv = await readFile(await (await download).path(), "utf8");
+  expect(csv).toContain("type,start,end,value,unit,source");
+  expect(csv).toContain('"75","count/min","Fixture"');
 });

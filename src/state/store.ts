@@ -1,5 +1,6 @@
 import type {
   AppState,
+  BehaviorOccurrence,
   DailyCheckin,
   ExerciseDetails,
   Habit,
@@ -16,6 +17,7 @@ import { defaultState } from "../data/defaults";
 import { addDays, parseDateKey, toDateKey, todayKey } from "../domain/dates";
 import { ruleForDate } from "../domain/compliance";
 import { normalizeNotifications } from "../domain/notifications";
+import { normalizeOccurrences, provisionalCurve, validCurve, validCurveVersion } from "../domain/operating";
 
 type Listener = (state: AppState) => void;
 type CheckinMetric = "mood" | "productivity" | "energy";
@@ -80,7 +82,7 @@ export class TrackerStore {
           ...existing,
           booleanValue: null,
           updatedAt: new Date().toISOString(),
-        });
+        }, true);
       } else {
         this.removeLog(habitId, localDate);
       }
@@ -97,7 +99,7 @@ export class TrackerStore {
       exerciseDetails: existing?.exerciseDetails ?? null,
       updatedAt: new Date().toISOString(),
     };
-    this.replaceLog(log);
+    this.replaceLog(log, true);
   }
 
   setNumericLog(habitId: string, localDate: string, value: number | null): void {
@@ -117,7 +119,7 @@ export class TrackerStore {
       exerciseDetails: existing?.exerciseDetails ?? null,
       updatedAt: new Date().toISOString(),
     };
-    this.replaceLog(log);
+    this.replaceLog(log, true);
   }
 
   setExerciseDetail(
@@ -230,6 +232,8 @@ export class TrackerStore {
         sortOrder: this.state.habits.length,
         createdAt: new Date().toISOString(),
         archivedAt: null,
+        curve: validCurve(draft.curve) && JSON.stringify(draft.curve) !== JSON.stringify(provisionalCurve.parameters)
+          ? { id: crypto.randomUUID(), parameters: draft.curve } : undefined,
       };
       const rule = ruleFromDraft(draft, id, requestedStart);
       this.update({
@@ -242,6 +246,9 @@ export class TrackerStore {
 
     const existingHabit = this.state.habits.find((habit) => habit.id === draft.id);
     if (!existingHabit) return;
+    const oldCurve = existingHabit.curve ?? provisionalCurve;
+    const curve = validCurve(draft.curve) && JSON.stringify(draft.curve) !== JSON.stringify(oldCurve.parameters)
+      ? { id: crypto.randomUUID(), parameters: draft.curve } : oldCurve;
     const habits = this.state.habits.map((habit) =>
       habit.id === draft.id
         ? {
@@ -253,6 +260,7 @@ export class TrackerStore {
             color: draft.color,
             optional: draft.optional,
             direction: draft.direction,
+            curve,
           }
         : habit,
     );
@@ -365,6 +373,7 @@ export class TrackerStore {
       rules: this.state.rules.filter((rule) => rule.habitId !== habitId),
       logs: this.state.logs.filter((log) => log.habitId !== habitId),
       exceptions: this.state.exceptions.filter((item) => item.habitId !== habitId),
+      occurrences: this.state.occurrences?.filter(event => event.habitId !== habitId),
     });
   }
 
@@ -402,6 +411,30 @@ export class TrackerStore {
     this.update({ ...this.state, settings: { ...this.state.settings, ...patch } });
   }
 
+  saveOccurrence(habitId: string, time: Date, intensity: number, durationMinutes: number | null, id?: string): boolean {
+    const existing = id ? this.state.occurrences?.find(event => event.id === id) : undefined;
+    const habit = this.state.habits.find(item => item.id === habitId);
+    if ((!habit || habit.archivedAt) && !existing) return false;
+    const timeMs = time.getTime();
+    if (!Number.isFinite(timeMs) || timeMs > Date.now() || !Number.isFinite(intensity) ||
+      intensity < 0.1 || intensity > 3 ||
+      (durationMinutes !== null && (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 2880))) return false;
+    const timing = occurrenceTiming(time);
+    const event: BehaviorOccurrence = existing
+      ? { ...existing, ...timing, intensity, durationMinutes }
+      : {
+          id: crypto.randomUUID(), habitId, habitName: habit!.name,
+          direction: ruleForDate(this.state.rules, habitId, toDateKey(time))?.direction ?? habit!.direction,
+          curve: habit!.curve ?? provisionalCurve, ...timing, intensity, durationMinutes,
+        };
+    this.update({ ...this.state, occurrences: [...(this.state.occurrences ?? []).filter(item => item.id !== event.id), event] });
+    return true;
+  }
+
+  removeOccurrence(id: string): void {
+    this.update({ ...this.state, occurrences: this.state.occurrences?.filter(event => event.id !== id) });
+  }
+
   async reset(): Promise<void> {
     await this.repository.clear();
     this.state = defaultState();
@@ -429,20 +462,36 @@ export class TrackerStore {
     return this.state.logs.find((log) => log.habitId === habitId && log.localDate === localDate);
   }
 
-  private replaceLog(log: HabitLog): void {
+  private replaceLog(log: HabitLog, recordOccurrence = false): void {
     const logs = this.state.logs.filter(
       (item) => !(item.habitId === log.habitId && item.localDate === log.localDate),
     );
     logs.push(log);
-    this.update({ ...this.state, logs });
+    let occurrences = this.state.occurrences;
+    if (recordOccurrence) {
+      const habit = this.state.habits.find(item => item.id === log.habitId);
+      const rule = ruleForDate(this.state.rules, log.habitId, log.localDate);
+      const direction = rule?.direction ?? habit?.direction ?? "build";
+      const actual = log.booleanValue === (direction === "build") || (log.numericValue ?? 0) > 0;
+      if (!actual) occurrences = occurrences?.filter(event => event.logId !== log.id);
+      else if (habit && log.localDate === todayKey() && !occurrences?.some(event => event.logId === log.id)) {
+        occurrences = [...(occurrences ?? []), {
+          id: crypto.randomUUID(), logId: log.id, habitId: habit.id, habitName: habit.name, direction,
+          curve: habit.curve ?? provisionalCurve, ...occurrenceTiming(new Date()), intensity: 1, durationMinutes: null,
+        }];
+      }
+    }
+    this.update({ ...this.state, logs, occurrences });
   }
 
   private removeLog(habitId: string, localDate: string): void {
+    const log = this.findLog(habitId, localDate);
     this.update({
       ...this.state,
       logs: this.state.logs.filter(
         (log) => !(log.habitId === habitId && log.localDate === localDate),
       ),
+      occurrences: this.state.occurrences?.filter(event => event.logId !== log?.id || !log),
     });
   }
 
@@ -464,6 +513,14 @@ export class TrackerStore {
   private emit(): void {
     this.listeners.forEach((listener) => listener(this.state));
   }
+}
+
+function occurrenceTiming(time: Date) {
+  return {
+    occurredAt: time.toISOString(),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    offsetMinutes: -time.getTimezoneOffset(),
+  };
 }
 
 function advanceCalendar(state: AppState, currentDate: string, resetSelection = false): AppState {
@@ -518,6 +575,7 @@ function normalizeState(state: AppState): AppState {
         ...habit,
         optional: Boolean(habit.optional),
         direction: habit.direction === "avoid" ? ("avoid" as const) : ("build" as const),
+        curve: validCurveVersion(habit.curve) ? habit.curve : undefined,
       }))
     : base.habits;
   let rules: HabitRule[] = Array.isArray(state.rules)
@@ -528,7 +586,7 @@ function normalizeState(state: AppState): AppState {
           inputType: rule.inputType ?? habit?.inputType ?? "boolean",
           unit: rule.unit ?? habit?.unit ?? "",
           direction:
-            rule.direction === "avoid" ? ("avoid" as const) : habit?.direction ?? ("build" as const),
+            rule.direction === "avoid" || rule.direction === "build" ? rule.direction : habit?.direction ?? ("build" as const),
         };
       })
     : base.rules;
@@ -583,6 +641,7 @@ function normalizeState(state: AppState): AppState {
     habits,
     rules,
     logs,
+    occurrences: normalizeOccurrences(state.occurrences),
     exceptions: Array.isArray(state.exceptions) ? state.exceptions : [],
     checkins,
     settings: {
