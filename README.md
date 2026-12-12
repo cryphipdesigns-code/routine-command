@@ -121,3 +121,20 @@ state is adopted by Supabase and kept in sync across devices. Row Level Security
 limits each cloud record to its authenticated owner. Authentication sessions use
 first-party cookies so supported iPhones retain sign-in when the app is added to
 the Home Screen.
+
+## Apple Health file import
+
+In Health on iPhone, open your profile and tap **Export All Health Data**.
+Unzip the export in Files and select `export.xml` (up to 32 MiB) under
+**Settings → Apple Health → Import Apple Health XML**. This is a manual import.
+Today shows heart rate ranges from the source with the latest reading on the
+selected date and lists individual dietary energy entries. Day boundaries
+follow the viewing device. The original timestamps, offsets, units, and
+reported metadata stay with each saved sample.
+
+Health data is stored locally in this browser, outside Supabase and the habit
+backup. Use **Export health backup** to save a separate JSON file and
+**Restore health backup** to merge those samples into another browser.
+Repeat imports skip known sample IDs or matching record details when an ID
+is absent. Source edits and deletions that change record identity require
+deleting local health history and importing a fresh export.

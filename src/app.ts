@@ -1,8 +1,10 @@
 import type { AppState, Comparator, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
 import { CloudSyncController, type CloudSyncSnapshot } from "./data/cloud-sync";
+import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSamples } from "./data/health-repository";
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dayName, formatShortDate, parseDateKey, toDateKey, todayKey } from "./domain/dates";
+import { parseAppleHealth, parseHealthBackup } from "./domain/health";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
 import {
@@ -16,6 +18,7 @@ import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
+import { renderHealthDay, renderHealthSettings } from "./views/health";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
 const HABIT_COLORS = [
@@ -93,6 +96,9 @@ export class TrackerApp {
   private pointerInProgress = false;
   private calendarTimer: number | null = null;
   private renderedContext = "";
+  private healthBusy = false;
+  private healthMessage = "";
+  private healthPanelRequest = 0;
 
   constructor(
     private readonly root: HTMLElement,
@@ -181,9 +187,12 @@ export class TrackerApp {
     const effects = this.renderedContext === context
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
+    const healthPanel = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-health-panel]");
     this.root.innerHTML = renderShell(this.store.snapshot, this.cloudSync.snapshot);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
+    if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
+    else void this.refreshHealthPanel();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
       const details = this.root.querySelector<HTMLDetailsElement>(
@@ -391,6 +400,27 @@ export class TrackerApp {
       case "import-data":
         this.root.querySelector<HTMLInputElement>("#importFile")?.click();
         break;
+      case "import-health":
+        this.root.querySelector<HTMLInputElement>("#appleHealthFile")?.click();
+        break;
+      case "restore-health":
+        this.root.querySelector<HTMLInputElement>("#healthBackupFile")?.click();
+        break;
+      case "export-health":
+        void this.runHealthAction("Preparing health backup…", async () => {
+          const samples = await exportHealthSamples();
+          this.downloadBackup({ format: "routine-command-health", version: 1, samples }, "routine-command-health");
+          return "Health backup downloaded.";
+        });
+        break;
+      case "clear-health":
+        if (!this.healthBusy && window.confirm("Delete all Apple Health samples stored in this browser?")) {
+          void this.runHealthAction("Deleting health history…", async () => {
+            await clearHealthSamples();
+            return "Local health history deleted.";
+          });
+        }
+        break;
       case "week-start":
         this.store.updateSettings({ weekStartsOn: button.dataset.value === "0" ? 0 : 1 });
         break;
@@ -416,7 +446,7 @@ export class TrackerApp {
         this.toast("Home Screen count disabled");
         break;
       case "reset-data":
-        if (window.confirm("Erase all Routine Command history and restore the example habits?")) {
+        if (window.confirm("Erase local habit history and Daily Signals, and restore the example habits?")) {
           void this.store.reset().then(() => this.toast("Routine Command reset"));
         }
         break;
@@ -632,6 +662,12 @@ export class TrackerApp {
     if (input.id === "importFile" && input instanceof HTMLInputElement) {
       const file = input.files?.[0];
       if (file) void this.importData(file);
+      return;
+    }
+    if (input instanceof HTMLInputElement && (input.id === "appleHealthFile" || input.id === "healthBackupFile")) {
+      const file = input.files?.[0];
+      input.value = "";
+      if (file) this.importHealthFile(file, input.id === "healthBackupFile");
       return;
     }
     if (input.name === "inputType") this.syncHabitFormType(input.value as InputType);
@@ -868,26 +904,90 @@ export class TrackerApp {
   }
 
   private exportData(): void {
-    const payload = JSON.stringify(this.store.snapshot, null, 2);
+    this.downloadBackup(this.store.snapshot, "routine-command-backup");
+    this.toast("Backup downloaded");
+  }
+
+  private downloadBackup(data: unknown, filename: string): void {
+    const payload = JSON.stringify(data, null, 2);
     const blob = new Blob([payload], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `routine-command-backup-${todayKey()}.json`;
+    link.download = `${filename}-${todayKey()}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    this.toast("Backup downloaded");
   }
 
   private async importData(file: File): Promise<void> {
     try {
       const data = JSON.parse(await file.text()) as unknown;
-      if (!window.confirm("Replace all local Routine Command data with this backup?")) return;
+      if (!window.confirm("Replace local habits, Daily Signals, and settings with this backup?")) return;
       if (!this.store.importState(data)) throw new Error("Invalid Routine Command backup");
       this.toast("Backup imported");
     } catch {
       this.toast("That file is not a valid Routine Command backup");
     }
+  }
+
+  private async refreshHealthPanel(): Promise<void> {
+    const panel = this.root.querySelector<HTMLElement>("[data-health-panel]");
+    if (!panel) return;
+    const request = ++this.healthPanelRequest;
+    const state = this.store.snapshot;
+    const date = state.activeView === "today" ? state.selectedDate : null;
+    try {
+      const { lastImport, samples } = await loadHealthDay(date);
+      if (!panel.isConnected || request !== this.healthPanelRequest) return;
+      if (date) {
+        panel.hidden = !lastImport;
+        panel.innerHTML = lastImport ? renderHealthDay(samples, date) : "";
+      } else {
+        panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage);
+      }
+    } catch {
+      if (!date && panel.isConnected && request === this.healthPanelRequest) {
+        panel.innerHTML = '<h2>Apple Health</h2><p class="settings-note">Local health storage is unavailable in this browser.</p>';
+      }
+    }
+  }
+
+  private async runHealthAction(progress: string, action: () => Promise<string>): Promise<void> {
+    if (this.healthBusy) return;
+    this.healthBusy = true;
+    this.healthMessage = progress;
+    const panel = this.root.querySelector("[data-health-panel]");
+    panel?.querySelectorAll("button").forEach(button => { button.disabled = true; });
+    const status = panel?.querySelector(".health-message");
+    if (status) status.textContent = progress;
+    try {
+      this.healthMessage = await action();
+    } catch {
+      this.healthMessage = "Could not complete the health file operation. Check local storage and try again.";
+    } finally {
+      this.healthBusy = false;
+      await this.refreshHealthPanel();
+    }
+  }
+
+  private importHealthFile(file: File, backup: boolean): void {
+    void this.runHealthAction(backup ? "Restoring health backup…" : "Reading Apple Health export…", async () => {
+      if (!backup && file.size > 32 * 1024 * 1024) {
+        return "This XML is over the 32 MB import limit.";
+      }
+      const importedAt = new Date().toISOString();
+      const text = await file.text();
+      let result;
+      try {
+        result = backup ? { samples: parseHealthBackup(text), skipped: 0 } : parseAppleHealth(text, importedAt);
+      } catch {
+        return backup ? "Choose a valid Routine Command health backup." : "Choose a valid export.xml from Apple Health.";
+      }
+      const skipped = result.skipped ? ` ${result.skipped} invalid or unsupported-unit records skipped.` : "";
+      if (!result.samples.length) return `No supported samples found.${skipped}`;
+      const added = await saveHealthSamples(result.samples, importedAt);
+      return `Added ${added} samples. ${result.samples.length - added} already stored.${skipped}`;
+    });
   }
 
   private toast(message: string, tone: "default" | "recovery" = "default"): void {

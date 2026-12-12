@@ -45,7 +45,7 @@ export function renderToday(state: AppState): string {
         eyebrow: isToday(state.selectedDate) ? "Your day" : "Daily record",
         title: heading,
         copy: isToday(state.selectedDate)
-          ? "One small check-in at a time."
+          ? "Earn the lift. Don’t borrow the high."
           : "Review or update this day without changing the plan.",
       })}
 
@@ -97,6 +97,8 @@ export function renderToday(state: AppState): string {
       ${isToday(state.selectedDate) ? renderMomentum(state) : ""}
 
       ${renderSignals(state)}
+
+      <section class="section-block" data-health-panel hidden></section>
 
       ${
         normalResting.length

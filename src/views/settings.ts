@@ -11,7 +11,7 @@ export function renderSettings(state: AppState, sync: CloudSyncSnapshot): string
       ${pageIntro({
         eyebrow: "Preferences",
         title: "Settings",
-        copy: sync.phase === "synced" ? "Your records are protected and synced across your devices." : "Your records stay on this device until you sign in to sync.",
+        copy: sync.phase === "synced" ? "Habit records and Daily Signals sync across your devices." : "Habit records and Daily Signals stay on this device until you sign in.",
       })}
       <section class="settings-grid">
         ${renderCloudSync(sync)}
@@ -62,18 +62,17 @@ export function renderSettings(state: AppState, sync: CloudSyncSnapshot): string
             <button class="secondary-button wide" data-action="import-data">${icon("upload", 18)} Import backup</button>
             <input id="importFile" type="file" accept="application/json" hidden />
           </div>
-          <p class="settings-note">Imports replace the local Routine Command dataset after validation.</p>
+          <p class="settings-note">Imports replace your habits, Daily Signals, and settings after validation.</p>
         </div>
 
-        <div class="section-block settings-card integration-card">
-          <div class="section-heading"><div><p class="eyebrow">Coming later</p><h2>Connected health</h2></div><span class="status-pill">Planned</span></div>
-          <p>Apple Health and Health Connect will remain optional. Imported values will always show their source.</p>
-          <div class="integration-preview"><span>${icon("heart", 20)} Apple Health</span><span>${icon("activity", 20)} Health Connect</span></div>
-        </div>
+        <section class="section-block settings-card health-settings" data-health-panel>
+          <h2>Apple Health</h2>
+          <p class="settings-note">Checking local health storage…</p>
+        </section>
       </section>
 
       <section class="danger-zone surface">
-        <div><strong>Reset Routine Command</strong><span>Erase local records and restore the example habits.</span></div>
+        <div><strong>Reset Routine Command</strong><span>Erase local habit history and Daily Signals, and restore the example habits.</span></div>
         <button class="danger-button" data-action="reset-data">Reset local data</button>
       </section>
     </div>

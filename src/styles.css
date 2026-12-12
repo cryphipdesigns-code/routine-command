@@ -1234,7 +1234,6 @@ h3 {
 .auth-divider::after { flex: 1; height: 1px; background: var(--line); content: ""; }
 .sync-code-form { grid-template-columns: minmax(0, 1fr) minmax(120px, 0.45fr) auto; margin-top: 11px; }
 .sync-code-form .secondary-button { white-space: nowrap; }
-.integration-card > p { color: var(--muted); font-size: 0.78rem; line-height: 1.55; }
 .motivation-settings { display: grid; gap: 13px; }
 .signal-target-settings { display: grid; align-content: start; }
 .signal-target-settings .section-heading { margin-bottom: 0; }
@@ -1243,8 +1242,38 @@ h3 {
 .motivation-settings .section-heading { margin-bottom: 2px; }
 .reward-target-field { margin-top: 2px; }
 .home-cue-row { margin-top: 2px; }
-.integration-preview { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 17px; }
-.integration-preview span { display: flex; align-items: center; gap: 7px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 0.72rem; background: var(--panel-muted); }
+.health-settings .button-stack { margin-top: 16px; }
+.health-message { margin-top: 10px; color: var(--ink); font-size: 0.75rem; line-height: 1.5; }
+.health-message:empty { margin: 0; }
+.health-day { display: grid; gap: 16px; }
+.health-day > section + section { border-top: 1px solid var(--line); padding-top: 16px; }
+.health-day h3 { font-size: 0.92rem; margin-bottom: 8px; }
+.health-reading { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
+.health-reading strong { font-size: 1.35rem; }
+.health-reading span, .health-intake-list span { color: var(--muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+.health-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 9px; margin: 14px 0; }
+.health-chart-scale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.health-chart-scale, .health-chart-times { color: var(--muted); font-size: 0.65rem; }
+.health-chart-plot {
+  display: grid;
+  grid-template-columns: repeat(var(--hours), minmax(0, 1fr));
+  height: 108px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(to bottom, var(--line) 1px, transparent 1px) 0 0 / 100% calc(100% / 3);
+}
+.health-chart-hour { position: relative; }
+.health-chart-hour i, .health-chart-hour b { position: absolute; left: 50%; translate: -50% 0; border-radius: 99px; }
+.health-chart-hour i { bottom: var(--low); width: min(66%, 8px); height: max(3px, calc(var(--high) - var(--low))); background: var(--danger); }
+.health-chart-hour b { bottom: var(--mean); translate: -50% 50%; width: min(45%, 4px); height: 4px; background: var(--ink); }
+.health-chart-times { grid-column: 2; position: relative; height: 1em; }
+.health-chart-times span { position: absolute; white-space: nowrap; }
+.health-day summary { padding: 8px 0; cursor: pointer; color: var(--accent-deep); font-size: 0.8rem; font-weight: 700; }
+.health-hour-table { width: 100%; border-collapse: collapse; color: var(--ink); font-size: 0.75rem; }
+.health-hour-table caption { text-align: start; color: var(--muted); padding: 4px 0 8px; }
+.health-hour-table th, .health-hour-table td { padding: 7px 3px; border-bottom: 1px solid var(--line); text-align: center; }
+.health-hour-table th:first-child { text-align: start; }
+.health-intake-list { list-style: none; margin: 0; padding: 0; }
+.health-intake-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 7px 0; font-size: 0.82rem; }
 .danger-zone { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 18px 22px; border-color: rgba(209, 75, 86, 0.12); }
 .danger-zone > div { display: grid; gap: 3px; }
 .danger-zone strong { font-size: 0.82rem; }
