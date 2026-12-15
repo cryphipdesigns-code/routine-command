@@ -1,4 +1,4 @@
-import { sampleSource, sourceKey, summarizeHealthDay, type HealthSample } from "../domain/health";
+import { metric, sampleSource, sourceKey, summarizeHealthDay, workoutCalories, workoutName, type HealthSample } from "../domain/health";
 import { addDays } from "../domain/dates";
 import { dayTimeline } from "../domain/operating";
 import { escapeHtml, icon } from "../ui";
@@ -24,20 +24,32 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
   return `
     <div class="section-heading"><h2>Apple Health</h2></div>
     <div class="health-shortcut-setup">
-      <div class="setting-row"><div><strong>iPhone Shortcut</strong><span>Sync recent readings using your iPhone’s local clipboard.</span></div>
+      <div class="setting-row"><div><strong>iPhone Shortcut</strong><span>Run the Shortcut, then tap Sync to bring its readings into Routine Command.</span></div>
         <button class="secondary-button small" data-action="toggle-health-shortcut" aria-label="${shortcutEnabled ? "Disable" : "Enable"} iPhone Shortcut" ${disabled}>${shortcutEnabled ? "Disable" : "Enable"}</button>
       </div>
       ${shortcutEnabled ? `<div class="button-stack">
         <button class="primary-button" data-action="sync-health-shortcut" ${disabled}>Sync Apple Health</button>
         <a class="secondary-button" href="${appleHealthShortcut}">Run iPhone Shortcut</a>
       </div>` : ""}
-      <details><summary>Set up the iPhone Shortcut</summary>
+      <details ${!lastImport ? "open" : ""}><summary>Set up the iPhone Shortcut</summary>
         <ol class="health-shortcut-steps">
-          <li>In Shortcuts, create <strong>Routine Command Health</strong>. Add <strong>Find Health Samples</strong> for the last 48 hours. Start with Heart Rate.</li>
-          <li>Use the <a href="https://github.com/cryphipdesigns-code/routine-command#iphone-shortcut-sync" target="_blank" rel="noopener noreferrer">Shortcut field guide</a> to turn the samples into Routine Command JSON.</li>
-          <li>Finish with <strong>Copy to Clipboard</strong>. Turn on <strong>Local Only</strong> and set an expiration. Run it manually or add a Time of Day automation.</li>
-          <li>Tap <strong>Sync Apple Health</strong> here or the refresh button on Today. If iOS asks, tap <strong>Paste</strong>.</li>
+          <li>Name your existing Shortcut <strong>Routine Command Health</strong> to use the Run button here.</li>
+          <li>Start with Sleep or use the readings you already found. Send them as JSON using <strong>Copy to Clipboard</strong> with <strong>Local Only</strong> enabled.</li>
+          <li>Run it once with the iPhone unlocked. The output is copied to the clipboard. To see it while testing, add <strong>Quick Look</strong> after Copy to Clipboard using the same JSON text.</li>
+          <li>Tap <strong>Sync Apple Health</strong> here or at the top of Today. If iOS asks, tap <strong>Paste</strong>. The sync result shows which readings arrived.</li>
         </ol>
+        <p class="settings-note">Once it works, a Shortcuts Time of Day automation can prepare the clipboard. Tap Sync to import when you open Routine Command.</p>
+        <details><summary>Fields to use in Shortcuts</summary>
+          <p class="settings-note">In <strong>Find Health Samples</strong>, include the last 48 hours. In <strong>Repeat with Each</strong>, make one Dictionary per sample. Set <code>sourceName</code> to Source, <code>startDate</code> and <code>endDate</code> to the sample dates, formatted as <code>yyyy-MM-dd'T'HH:mm:ssXXX</code>. Set <code>type</code> to the identifier below.</p>
+          <ul class="health-shortcut-steps" style="overflow-wrap:anywhere">
+            <li>Sleep · <code>${metric.sleep}</code>. Use the stage as <code>value</code> (for example, Core).</li>
+            <li>Food calories · <code>${metric.intake}</code>. Use the sample’s <code>value</code> and <code>unit</code> (for example, kcal).</li>
+            <li>Active energy · <code>${metric.active}</code>. Use the sample’s <code>value</code> and <code>unit</code>.</li>
+            <li>Resting energy · <code>${metric.resting}</code>. Use the sample’s <code>value</code> and <code>unit</code>.</li>
+            <li>Workouts · <code>${metric.workout}</code>. If your Shortcut can read workout records, use <code>workoutActivityType</code>, <code>duration</code>, <code>durationUnit</code> (min or s), <code>totalEnergyBurned</code> (active calories), and <code>totalEnergyBurnedUnit</code>. Otherwise the Health XML import can read workouts.</li>
+          </ul>
+          <p class="settings-note">Collect those dictionaries in a Samples list. In a final Dictionary, set <code>format</code> to <code>routine-command-health-transfer</code>, <code>version</code> to the number <code>1</code>, and <code>samples</code> to the Samples list. Send that through <strong>Get Text from Input</strong> to <strong>Copy to Clipboard</strong>.</p>
+        </details>
       </details>
     </div>
     <p class="settings-note">For a full history import, export your Health data and choose the unzipped <strong>export.xml</strong>.</p>
@@ -112,7 +124,6 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
   const kcal = data.macros.map((grams, i) => grams === null ? null : grams * (i === 2 ? 9 : 4));
   const macroTotal = kcal.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const amount = (value: number | null, unit: string) => format(value === null ? null : Math.round(value), unit);
-  const workoutName = (raw: string) => escapeHtml(raw.replace(/^HKWorkoutActivityType/, "").replace(/([a-z])([A-Z])/g, "$1 $2"));
 
   return `
     <section class="command-panel heart-panel" aria-labelledby="heart-title">
@@ -154,8 +165,8 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
       <header><h2 id="nutrition-title">Nutrition &amp; energy</h2><span>${data.partial ? "Day incomplete" : "Daily record"}</span></header>
       <dl class="command-metrics">
         ${tile("Consumed", amount(data.intake, "kcal"), data.intake === null ? "Unavailable" : "")}
-        ${tile("Expended", amount(data.expended, "kcal"), data.expended !== null ? "Estimated total" : data.active === null ? "Unavailable" : `${number.format(Math.round(data.active))} active only`)}
-        ${tile("Net balance", amount(data.balance, "kcal"), data.balance === null ? "Unavailable" : "")}
+        ${tile("Expended", amount(data.expended, "kcal"), data.expended !== null ? data.partial && data.expendedThrough !== null ? `Through ${escapeHtml(time.format(data.expendedThrough))}` : "Estimated total" : data.active === null ? "Unavailable" : `${number.format(Math.round(data.active))} active only`)}
+        ${tile("Net balance", amount(data.balance, "kcal"), data.balance === null ? "Unavailable" : "Consumed minus expended")}
       </dl>
       <div class="macro-bar ${macroTotal && kcal.every(value => value !== null) ? "" : "empty"}" aria-label="Macro energy distribution">
         ${macroTotal && kcal.every(value => value !== null) ? kcal.map((value, i) => `<span class="macro-${i}" style="flex-grow:${value}" title="${macros[i]} ${Math.round(value! / macroTotal * 100)}%"></span>`).join("") : ""}
@@ -170,7 +181,9 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
           <p class="settings-note">Source timestamps may differ from meal times.</p>
           <ul class="health-intake-list">${dietaryEnergy.slice(-5).reverse().map(sample => `<li><strong>${format(sample.value, "kcal")}</strong>
             <span>${escapeHtml(time.format(sample.start))} · ${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}
-        ${data.workouts.length ? `<details><summary>Workouts</summary><ul class="health-intake-list">${data.workouts.map(sample =>
-          `<li><strong>${workoutName(sample.attributes.workoutActivityType ?? "Workout")}</strong><span>${format(sample.value, "min")} · ${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}</div>` : ""}
+        ${data.workouts.length ? `<details><summary>Workouts</summary><ul class="health-intake-list">${data.workouts.map(sample => {
+          const calories = workoutCalories(sample);
+          return `<li><strong>${escapeHtml(workoutName(sample))}</strong><span>${format(sample.value, "min")}${calories !== null ? ` · ${amount(calories, "kcal")}` : ""} · ${escapeHtml(sampleSource(sample))}</span></li>`;
+        }).join("")}</ul></details>` : ""}</div>` : ""}
     </section>`;
 }

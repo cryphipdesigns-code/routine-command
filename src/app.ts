@@ -3,8 +3,9 @@ import { CloudSyncController, type CloudSyncSnapshot } from "./data/cloud-sync";
 import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSamples } from "./data/health-repository";
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
-import { addDays, dayName, formatShortDate, parseDateKey, toDateKey, todayKey } from "./domain/dates";
-import { parseAppleHealth, parseHealthJson } from "./domain/health";
+import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
+import { metric, parseAppleHealth, parseHealthJson, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
@@ -106,6 +107,7 @@ export class TrackerApp {
   private healthPanelRequest = 0;
   private healthLastImport: string | null = null;
   private healthLastSource: "file" | "shortcut" = "file";
+  private healthDays = new Map<string, HealthDay>();
   private healthShortcutEnabled = false;
   private preview = false;
   private fullDay = false;
@@ -204,17 +206,18 @@ export class TrackerApp {
     // Pointer and time-input edits can defer a render until after an effect was
     // shown. Keep its actual root so neither the effect nor its timer is lost.
     const state = this.store.snapshot;
-    const context = `${state.activeView}:${state.selectedDate}:${this.preview}:${this.fullDay}`;
-    const effects = this.renderedContext === context
+    const context = `${state.activeView}:${state.selectedDate}:${state.reviewAnchor}:${state.reviewMode}:${state.settings.weekStartsOn}:${this.preview}:${this.fullDay}`;
+    const sameContext = this.renderedContext === context;
+    const effects = sameContext
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
-    const healthPanel = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-health-panel]");
-    const physiology = this.renderedContext === context && this.root.querySelector<HTMLElement>("[data-physiology-panel]");
-    this.root.innerHTML = renderShell(state, this.cloudSync.snapshot, this.preview, this.fullDay);
+    const healthPanel = sameContext && this.root.querySelector<HTMLElement>("[data-health-panel]");
+    const physiology = sameContext && this.root.querySelector<HTMLElement>("[data-physiology-panel]");
+    this.root.innerHTML = renderShell(this.stateWithHealth(), this.cloudSync.snapshot, this.preview, this.fullDay, this.healthDays.get(state.selectedDate), state);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
-    else void this.refreshHealthPanel();
+    else if (!sameContext) void this.refreshHealthPanel();
     if (physiology) this.root.querySelector("[data-physiology-panel]")?.replaceWith(physiology);
     this.updateHealthStatus();
     this.syncDayReceipt();
@@ -331,7 +334,7 @@ export class TrackerApp {
         if (button.dataset.hour !== undefined) this.selectHealthHour(button.dataset.hour);
         break;
       case "day-receipt":
-        if (isDaySecured(this.store.snapshot, this.store.snapshot.selectedDate)) this.showDayReceipt();
+        if (isDaySecured(this.stateWithHealth(), this.store.snapshot.selectedDate)) this.showDayReceipt();
         break;
       case "dismiss-day-receipt":
         this.dismissDayReceipt();
@@ -366,19 +369,19 @@ export class TrackerApp {
           const before = evaluateHabitDay({
             habit,
             rules: this.store.snapshot.rules,
-            logs: this.store.snapshot.logs,
+            logs: this.stateWithHealth().logs,
             exceptions: this.store.snapshot.exceptions,
             localDate,
           });
-          const beforeMomentum = momentumSummary(this.store.snapshot);
-          const wasDaySecured = isDaySecured(this.store.snapshot, localDate);
+          const beforeMomentum = momentumSummary(this.stateWithHealth());
+          const wasDaySecured = isDaySecured(this.stateWithHealth(), localDate);
           const value = button.dataset.value !== "false";
-          const recovery = value && !before.successful && isRecoveryCompletion(this.store.snapshot, habitId, localDate);
+          const recovery = value && !before.successful && isRecoveryCompletion(this.stateWithHealth(), habitId, localDate);
           this.store.setBooleanLog(habitId, localDate, value);
           const after = evaluateHabitDay({
             habit,
             rules: this.store.snapshot.rules,
-            logs: this.store.snapshot.logs,
+            logs: this.stateWithHealth().logs,
             exceptions: this.store.snapshot.exceptions,
             localDate,
           });
@@ -499,6 +502,7 @@ export class TrackerApp {
         if (!this.healthBusy && window.confirm("Delete all Apple Health samples stored in this browser?")) {
           void this.runHealthAction("Deleting health history…", async () => {
             await clearHealthSamples();
+            this.healthDays.clear();
             return "Local health history deleted.";
           });
         }
@@ -669,18 +673,18 @@ export class TrackerApp {
         const before = evaluateHabitDay({
           habit,
           rules: this.store.snapshot.rules,
-          logs: this.store.snapshot.logs,
+          logs: this.stateWithHealth().logs,
           exceptions: this.store.snapshot.exceptions,
           localDate,
         });
-        const beforeMomentum = momentumSummary(this.store.snapshot);
-        const wasDaySecured = isDaySecured(this.store.snapshot, localDate);
-        const recovery = value !== null && !before.successful && isRecoveryCompletion(this.store.snapshot, habitId, localDate);
+        const beforeMomentum = momentumSummary(this.stateWithHealth());
+        const wasDaySecured = isDaySecured(this.stateWithHealth(), localDate);
+        const recovery = value !== null && !before.successful && isRecoveryCompletion(this.stateWithHealth(), habitId, localDate);
         this.store.setNumericLog(habitId, localDate, value);
         const after = evaluateHabitDay({
           habit,
           rules: this.store.snapshot.rules,
-          logs: this.store.snapshot.logs,
+          logs: this.stateWithHealth().logs,
           exceptions: this.store.snapshot.exceptions,
           localDate,
         });
@@ -769,6 +773,7 @@ export class TrackerApp {
     const checkinField = input.dataset.checkinTime;
     if (checkinField === "wakeTime" || checkinField === "bedTime") {
       const current = state.checkins.find((item) => item.localDate === localDate)?.[checkinField] ?? null;
+      if (current === null && value === input.dataset.healthValue) return;
       if (current !== value) this.store.setCheckinTime(localDate, checkinField, value);
       // Update the status only; the input and its native picker remain intact.
       const reading = input.closest(".signal-entry-card")?.querySelector<HTMLElement>(".signal-reading-status");
@@ -806,7 +811,7 @@ export class TrackerApp {
       if (applicable !== null && data.get("swap") === "on") {
         const swapDate = String(data.get("swapDate") ?? "");
         const habit = this.store.snapshot.habits.find((item) => item.id === habitId);
-        const otherDay = habit ? evaluateHabitDay({ habit, rules: this.store.snapshot.rules, logs: this.store.snapshot.logs, exceptions: this.store.snapshot.exceptions, localDate: swapDate }) : null;
+        const otherDay = habit ? evaluateHabitDay({ ...this.stateWithHealth(), habit, localDate: swapDate }) : null;
         if (!swapDate || swapDate === localDate || !otherDay?.rule || otherDay.applicable !== applicable) {
           this.toast(applicable ? "Choose another scheduled day to exempt" : "Choose another allowed / rest day to apply the habit");
           return;
@@ -1093,29 +1098,60 @@ export class TrackerApp {
 
   private async refreshHealthPanel(): Promise<void> {
     const panel = this.root.querySelector<HTMLElement>("[data-health-panel]");
-    if (!panel) return;
     const request = ++this.healthPanelRequest;
     const state = this.store.snapshot;
+    const context = this.renderedContext;
+    if (this.preview || state.activeView === "habits") return;
     const date = state.activeView === "today" ? state.selectedDate : null;
+    const today = todayKey();
+    let first = date;
+    let last = date;
+    if (date === today || state.activeView === "trends") {
+      first = addDays(today, state.activeView === "trends" ? -29 : -6);
+      last = today;
+    } else if (state.activeView === "review") {
+      const { reviewAnchor, reviewMode, settings: { weekStartsOn } } = state;
+      first = reviewMode === "week" ? startOfWeek(reviewAnchor, weekStartsOn) : startOfMonth(reviewAnchor);
+      last = reviewMode === "week" ? endOfWeek(reviewAnchor, weekStartsOn) : endOfMonth(reviewAnchor);
+    }
     try {
-      const { lastImport, lastSource, samples } = await loadHealthDay(date);
-      if (!panel.isConnected || request !== this.healthPanelRequest) return;
+      const { lastImport, lastSource, samples } = await loadHealthDay(first, last);
+      if (context !== this.renderedContext || request !== this.healthPanelRequest) return;
       if (date) {
         const now = Date.now();
-        panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay);
+        if (panel) panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay);
         const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
         if (physiology) physiology.innerHTML = renderPhysiology(samples, date, now);
-      } else {
+      } else if (panel) {
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
+      }
+      if (first && last) {
+        const dates = dateRange(first, last);
+        let changed = false;
+        if (samples.length) {
+          const now = Date.now();
+          for (const day of dates) this.healthDays.set(day, summarizeHealthDay(samples, day, now));
+          changed = true;
+        } else {
+          for (const day of dates) if (this.healthDays.delete(day)) changed = true;
+        }
+        if (changed) {
+          this.render();
+          if (dates.includes(today)) void this.updateAppBadge();
+        }
       }
       this.healthLastImport = lastImport;
       this.healthLastSource = lastSource;
       this.updateHealthStatus();
     } catch {
-      if (!date && panel.isConnected && request === this.healthPanelRequest) {
+      if (!date && panel?.isConnected && request === this.healthPanelRequest) {
         panel.innerHTML = '<h2>Apple Health</h2><p class="settings-note">Local health storage is unavailable in this browser.</p>';
       }
     }
+  }
+
+  private stateWithHealth(): AppState {
+    return withHealthCheckins(this.store.snapshot, this.healthDays);
   }
 
   private updateHealthStatus(): void {
@@ -1192,18 +1228,23 @@ export class TrackerApp {
       } catch {
         return "Allow Paste to import the readings prepared by your Shortcut.";
       }
-      if (!transfer.trim()) return "Run the Routine Command Health Shortcut, then tap Sync again.";
+      if (!transfer.trim()) return "The clipboard is empty. Run the Shortcut with Copy to Clipboard, then tap Sync again.";
       if (transfer.length > healthShortcutLimit) return "Use a shorter time window in your Shortcut and sync again.";
       const now = new Date().toISOString();
       let samples;
       try {
         samples = parseHealthJson(transfer, now, true);
-      } catch {
-        return "The clipboard doesn’t contain a Routine Command Health transfer.";
+      } catch (error) {
+        return error instanceof Error && error.message.startsWith("Check reading ") ? error.message : "The clipboard doesn’t contain a Routine Command Health transfer.";
       }
       if (!samples.length) return "The Shortcut found no health readings in its time window.";
       const { added, revised } = await saveHealthSamples(samples, now, "shortcut");
-      const summary = added ? `Synced ${added} new ${added === 1 ? "sample" : "samples"}.` : "Health is up to date.";
+      this.healthDays.clear();
+      const categories = [
+        [metric.sleep, "sleep"], [metric.intake, "food calories"], [metric.active, "active calories"],
+        [metric.resting, "resting calories"], [metric.workout, "workouts"], [metric.heart, "heart rate"],
+      ].filter(([type]) => samples.some(sample => sample.attributes.type === type)).map(([, label]) => label);
+      const summary = added ? `Synced ${added} new ${added === 1 ? "sample" : "samples"}.${categories.length ? ` Received ${categories.join(", ")}.` : ""}` : "Health is up to date.";
       return revised ? `${summary} Updated ${revised} ${revised === 1 ? "record" : "records"}.` : summary;
     });
   }
@@ -1220,6 +1261,7 @@ export class TrackerApp {
       const skipped = result.skipped ? ` ${result.skipped} invalid or unsupported-unit records skipped.` : "";
       if (!result.samples.length) return `No supported samples found.${skipped}`;
       const { added, revised } = await saveHealthSamples(result.samples, importedAt);
+      this.healthDays.clear();
       const corrections = revised ? ` Updated ${revised} source revisions.` : "";
       return `Added ${added} samples. ${Math.max(0, result.samples.length - added - revised)} already stored.${corrections}${skipped}`;
     });
@@ -1305,9 +1347,9 @@ export class TrackerApp {
     card?.classList.add("just-completed");
     this.root.querySelector<HTMLElement>(".daily-progress")?.classList.add("energy-gained");
 
-    const afterMomentum = momentumSummary(this.store.snapshot);
+    const afterMomentum = momentumSummary(this.stateWithHealth());
     const dayJustSecured = !wasDaySecured && isDaySecured(
-      this.store.snapshot,
+      this.stateWithHealth(),
       this.store.snapshot.selectedDate,
     );
     const rewardJustUnlocked = !beforeMomentum.rewardUnlocked && afterMomentum.rewardUnlocked;
@@ -1338,13 +1380,13 @@ export class TrackerApp {
     const root = this.root.querySelector<HTMLElement>("#celebrationRoot");
     if (!root) return;
     this.root.querySelector<HTMLElement>("#toastRoot")?.replaceChildren();
-    root.innerHTML = renderDayReceipt(this.store.snapshot, message, rare);
+    root.innerHTML = renderDayReceipt(this.stateWithHealth(), message, rare);
     this.syncDayReceipt();
   }
 
   private syncDayReceipt(): void {
     const root = this.root.querySelector<HTMLElement>("#celebrationRoot");
-    if (root?.querySelector(".day-secured-celebration") && !isDaySecured(this.store.snapshot, this.store.snapshot.selectedDate)) root.replaceChildren();
+    if (root?.querySelector(".day-secured-celebration") && !isDaySecured(this.stateWithHealth(), this.store.snapshot.selectedDate)) root.replaceChildren();
     const open = Boolean(root?.querySelector(".day-secured-celebration"));
     this.root.querySelectorAll<HTMLElement>(".app-main, .sidebar, .bottom-nav, #modalRoot, #toastRoot").forEach(element => { element.inert = open; });
     if (open) queueMicrotask(() => this.root.querySelector<HTMLButtonElement>('[data-action="dismiss-day-receipt"]')?.focus({ preventScroll: true }));
@@ -1400,7 +1442,7 @@ export class TrackerApp {
       clearAppBadge?: () => Promise<void>;
     };
     try {
-      const remaining = remainingRequiredToday(this.store.snapshot);
+      const remaining = remainingRequiredToday(this.stateWithHealth());
       if (remaining > 0) await badgeNavigator.setAppBadge?.(remaining);
       else await badgeNavigator.clearAppBadge?.();
     } catch (error) {

@@ -36,3 +36,48 @@ test("imports recent Shortcut readings from Today with one action and skips dupl
   await expect(sync).toBeVisible();
   await expect(page.locator(".heart-reading")).toContainText("73 bpm");
 });
+
+test("a Shortcut batch fills daily signals and credits a recorded workout while preserving manual entries", async ({ page }) => {
+  const date = "2026-12-15";
+  const at = (time: string, day = date) => `${day}T${time}:00-08:00`;
+  const sample = (type: string, startDate: string, endDate: string, value: string | number, unit = "kcal", sourceName = "Fixture Watch") =>
+    ({ type, startDate, endDate, value, unit, sourceName });
+  const energy = "HKQuantityTypeIdentifier";
+  const payload = JSON.stringify({ format: "routine-command-health-transfer", version: 1, samples: [
+    sample("HKCategoryTypeIdentifierSleepAnalysis", at("22:30", "2026-12-14"), at("02:30"), "Core", ""),
+    sample("HKCategoryTypeIdentifierSleepAnalysis", at("03:00"), at("06:30"), "REM", ""),
+    sample(energy + "ActiveEnergyBurned", at("07:00"), at("09:00"), 400),
+    sample(energy + "BasalEnergyBurned", at("00:00"), at("09:00"), 610),
+    sample(energy + "DietaryEnergyConsumed", at("08:00"), at("08:00"), 650, "kcal", "Food log"),
+    { type: "HKWorkoutTypeIdentifier", sourceName: "Fixture Watch", startDate: at("07:15"), endDate: at("07:50"),
+      workoutActivityType: "Running", duration: 35, durationUnit: "min", totalEnergyBurned: 300, totalEnergyBurnedUnit: "kcal" },
+  ] });
+  await page.clock.setFixedTime(new Date("2026-12-15T17:30:00Z"));
+  await page.addInitScript(transfer => {
+    localStorage.setItem("routine-command-health-shortcut-v1", "enabled");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => transfer } });
+  }, payload);
+  await page.goto("/");
+  const wakeInput = page.locator('[data-checkin-time="wakeTime"]');
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  await expect(page.getByText(/Received sleep, food calories, active calories, resting calories, workouts/)).toBeVisible();
+  await expect(wakeInput).toHaveValue("06:30");
+  await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
+  await expect(page.locator(".physiology-panel")).toContainText("7h 30m");
+  await expect(page.getByRole("spinbutton", { name: "Calories consumed" })).toHaveValue("650");
+  await expect(page.locator(".nutrition-panel")).toContainText("1,010 kcal");
+  await expect(page.locator(".nutrition-panel")).toContainText("-360 kcal");
+  const exercise = page.locator('[data-habit-card-id="habit-exercise"]');
+  await expect(exercise).toContainText("Done via Apple Health");
+  await exercise.getByText("Workout details").click();
+  await expect(exercise).toContainText("Running");
+  await expect(exercise).toContainText("300 kcal");
+  await wakeInput.fill("07:15");
+  await wakeInput.blur();
+  await exercise.getByRole("button", { name: "Skip today: Exercise" }).click();
+  await expect(exercise).toContainText("Skipped");
+  await expect(wakeInput).toHaveValue("07:15");
+  await page.reload();
+  await expect(exercise).toContainText("Skipped");
+  await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
+});

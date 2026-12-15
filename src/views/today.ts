@@ -4,6 +4,7 @@ import { formatDayHeading, isFuture, isToday, parseDateKey } from "../domain/dat
 import { momentumSummary } from "../domain/momentum";
 import { dayProgress } from "../domain/day-progress";
 import { formatSignalTime, timeSignalStatus } from "../domain/signals";
+import { localHealthTime, workoutCalories, workoutName, type HealthDay, type HealthSample } from "../domain/health";
 import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
@@ -11,7 +12,7 @@ import { dashboardPreview } from "../data/dashboard-preview";
 import { renderHealthDay, renderPhysiology } from "./health";
 import { dashboardTimeline, renderOccurrences, renderOperatingHero } from "./operating";
 
-export function renderToday(state: AppState, preview = false, fullDay = false): string {
+export function renderToday(state: AppState, preview = false, fullDay = false, health?: HealthDay, manual = state): string {
   const habits = activeHabits(state);
   const evaluations = habits.map((habit) => ({
     habit,
@@ -97,7 +98,7 @@ export function renderToday(state: AppState, preview = false, fullDay = false): 
         <div class="habit-checklist">
           ${
             scheduled.length
-              ? renderTodayHabitGroups(state, scheduled)
+              ? renderTodayHabitGroups(state, scheduled, health?.workouts ?? [])
               : emptyState("A clear day", "Nothing is scheduled. Rest is part of a sustainable plan.")
           }
         </div>
@@ -110,7 +111,7 @@ export function renderToday(state: AppState, preview = false, fullDay = false): 
 
       ${isToday(state.selectedDate) ? renderMomentum(state) : ""}
 
-      ${renderSignals(state)}
+      ${renderSignals(state, manual.checkins.find(item => item.localDate === state.selectedDate))}
 
       ${
         normalResting.length
@@ -133,6 +134,7 @@ export function renderToday(state: AppState, preview = false, fullDay = false): 
 function renderTodayHabitGroups(
   state: AppState,
   items: Array<{ habit: Habit; evaluation: { status: string } }>,
+  workouts: HealthSample[],
 ): string {
   return (["build", "avoid"] as const)
     .map((direction) => {
@@ -147,11 +149,11 @@ function renderTodayHabitGroups(
             <small>${directionItems.length}</small>
           </div>
           ${direction === "avoid" ? '<p class="avoid-checkin-note">Confirm at day’s end. These protect the day, but do not add to your action badge.</p>' : ""}
-          ${required.map(({ habit, evaluation }) => renderHabitCheck(state, habit, evaluation.status)).join("")}
+          ${required.map(({ habit, evaluation }) => renderHabitCheck(state, habit, evaluation.status, workouts)).join("")}
           ${
             optional.length
               ? `<div class="habit-subgroup-label"><span>Optional</span></div>${optional
-                  .map(({ habit, evaluation }) => renderHabitCheck(state, habit, evaluation.status))
+                  .map(({ habit, evaluation }) => renderHabitCheck(state, habit, evaluation.status, workouts))
                   .join("")}`
               : ""
           }
@@ -161,7 +163,7 @@ function renderTodayHabitGroups(
     .join("");
 }
 
-function renderHabitCheck(state: AppState, habit: Habit, status: string): string {
+function renderHabitCheck(state: AppState, habit: Habit, status: string, workouts: HealthSample[]): string {
   const evaluation = evaluateHabitDay({
     habit,
     rules: state.rules,
@@ -176,6 +178,7 @@ function renderHabitCheck(state: AppState, habit: Habit, status: string): string
   const numericValue = evaluation.log?.numericValue;
   const exerciseDetails = evaluation.log?.exerciseDetails ?? null;
   const supportsExerciseDetails = habit.id === "habit-exercise";
+  const fromHealth = evaluation.log?.source === "apple-health" && isComplete;
   const isAvoid = rule.direction === "avoid";
   const isSlip = evaluation.log?.booleanValue === false;
   const exception = state.exceptions.find((item) => item.habitId === habit.id && item.localDate === state.selectedDate);
@@ -186,7 +189,7 @@ function renderHabitCheck(state: AppState, habit: Habit, status: string): string
       <div class="habit-check-copy">
         <div class="habit-name-line"><h3>${escapeHtml(habit.name)}</h3>${isAvoid ? '<span class="direction-badge">Avoid</span>' : ""}${habit.optional ? '<span class="optional-badge">Optional</span>' : ""}</div>
         <p>${escapeHtml(targetLabel(habit, rule))}</p>
-        <div class="habit-day-meta"><span class="habit-state-label">${escapeHtml(!isAvoid && rule.inputType === "boolean" && isSlip ? "Skipped" : habitStatusText(isAvoid, status))}</span><button class="day-plan-button ${exception ? "has-exception" : ""}" data-action="day-exception" data-habit-id="${habit.id}" aria-label="Day exception: ${escapeHtml(habit.name)}">${exception ? `Added to this day${exception.reason ? ` · ${escapeHtml(exception.reason)}` : ""}` : "Day exception"}</button>${!isAvoid && rule.inputType === "boolean" && !isComplete ? `<button class="day-plan-button skip-plan-button" data-action="set-boolean" data-value="false" data-habit-id="${habit.id}" aria-label="${isSlip ? "Undo skip" : "Skip today"}: ${escapeHtml(habit.name)}" ${disabled ? "disabled" : ""}>${isSlip ? "Undo skip" : "Skip today"}</button>` : ""}</div>
+        <div class="habit-day-meta"><span class="habit-state-label">${escapeHtml(fromHealth ? "Done via Apple Health" : !isAvoid && rule.inputType === "boolean" && isSlip ? "Skipped" : habitStatusText(isAvoid, status))}</span><button class="day-plan-button ${exception ? "has-exception" : ""}" data-action="day-exception" data-habit-id="${habit.id}" aria-label="Day exception: ${escapeHtml(habit.name)}">${exception ? `Added to this day${exception.reason ? ` · ${escapeHtml(exception.reason)}` : ""}` : "Day exception"}</button>${!isAvoid && rule.inputType === "boolean" && (!isComplete || fromHealth) ? `<button class="day-plan-button skip-plan-button" data-action="set-boolean" data-value="false" data-habit-id="${habit.id}" aria-label="${isSlip ? "Undo skip" : "Skip today"}: ${escapeHtml(habit.name)}" ${disabled ? "disabled" : ""}>${isSlip ? "Undo skip" : "Skip today"}</button>` : ""}</div>
       </div>
       ${
         rule.inputType === "boolean"
@@ -216,9 +219,9 @@ function renderHabitCheck(state: AppState, habit: Habit, status: string): string
                 data-action="set-boolean"
                 data-value="true"
                 data-habit-id="${habit.id}"
-                aria-label="${isComplete ? "Undo" : "Complete"} ${escapeHtml(habit.name)}"
+                aria-label="${fromHealth ? `Completed from Apple Health: ${escapeHtml(habit.name)}` : `${isComplete ? "Undo" : "Complete"} ${escapeHtml(habit.name)}`}"
                 aria-pressed="${isComplete}"
-                ${disabled ? "disabled" : ""}
+                ${disabled || fromHealth ? "disabled" : ""}
               >${icon("check", 24)}</button>`
           : `<label class="number-entry">
               <span class="sr-only">${escapeHtml(habit.name)} value</span>
@@ -235,7 +238,7 @@ function renderHabitCheck(state: AppState, habit: Habit, status: string): string
               <span>${escapeHtml(rule.unit)}</span>
             </label>`
       }
-      ${supportsExerciseDetails ? renderExerciseDetails(habit, exerciseDetails, disabled, state.selectedDate) : ""}
+      ${supportsExerciseDetails ? renderExerciseDetails(habit, exerciseDetails, disabled, state.selectedDate, workouts) : ""}
     </article>
   `;
 }
@@ -288,6 +291,7 @@ function renderExerciseDetails(
   details: ExerciseDetails | null,
   disabled: boolean,
   localDate: string,
+  workouts: HealthSample[],
 ): string {
   const types = ["", "Strength", "Run", "Walk", "Cycle", "HIIT", "Sports", "Mobility", "Other"];
   const summary = [
@@ -309,8 +313,13 @@ function renderExerciseDetails(
     <details class="exercise-details" data-exercise-details="${habit.id}">
       <summary>
         <span>${icon("activity", 17)} <strong>Workout details</strong></span>
-        <span>${summary ? escapeHtml(summary) : "Optional"}</span>
+        <span>${workouts.length ? `${workouts.length} from Apple Health` : summary ? escapeHtml(summary) : "Optional"}</span>
       </summary>
+      ${workouts.length ? `<ul class="health-intake-list">${workouts.map(workout => {
+        const calories = workoutCalories(workout);
+        const info = [formatSignalTime(localHealthTime(workout.start)), workout.value === null ? "" : `${Math.round(workout.value)} min`, calories === null ? "Workout calories unavailable" : `${Math.round(calories)} kcal`];
+        return `<li><strong>${escapeHtml(workoutName(workout))}</strong><span>${escapeHtml(info.filter(Boolean).join(" · "))}</span></li>`;
+      }).join("")}</ul>` : ""}
       <div class="exercise-detail-grid">
         <label class="field"><span>Type</span><select ${field("activityType")}>
           ${types.map((type) => `<option value="${type}" ${details?.activityType === type ? "selected" : ""}>${type || "Choose type"}</option>`).join("")}
@@ -323,7 +332,7 @@ function renderExerciseDetails(
   `;
 }
 
-function renderSignals(state: AppState): string {
+function renderSignals(state: AppState, manual?: AppState["checkins"][number]): string {
   const checkin = state.checkins.find((item) => item.localDate === state.selectedDate);
   const targets = state.settings.signalTargets;
   return `
@@ -342,6 +351,7 @@ function renderSignals(state: AppState): string {
           checkin?.wakeTime ?? null,
           targets.wakeTimeLatest,
           state.selectedDate,
+          manual?.wakeTime == null && checkin?.wakeTime != null,
         )}
         ${renderTimeSignal(
           "bedTime",
@@ -351,8 +361,9 @@ function renderSignals(state: AppState): string {
           checkin?.bedTime ?? null,
           targets.bedTimeLatest,
           state.selectedDate,
+          manual?.bedTime == null && checkin?.bedTime != null,
         )}
-        ${renderCaloriesSignal(checkin?.calories ?? null, targets.caloriesMax)}
+        ${renderCaloriesSignal(checkin?.calories ?? null, targets.caloriesMax, manual?.calories == null && checkin?.calories != null)}
       </div>
       <div class="checkin-grid signal-rating-grid">
         ${renderScale("Mood", "mood", checkin?.mood ?? null)}
@@ -375,16 +386,17 @@ function renderTimeSignal(
   value: string | null,
   target: string | null,
   localDate: string,
+  fromHealth = false,
 ): string {
   const status = timeSignalStatus(field, value, target);
   return `<div class="signal-entry-card time-control-field">
-    <div class="time-field-heading"><span class="signal-entry-heading"><i class="time-icon ${field === "wakeTime" ? "wake" : "bed"}">${icon(iconName, 18)}</i><span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(context)}</small></span></span>${renderTimeReset(label)}</div>
-    <input type="time" data-checkin-time="${field}" data-time-date="${escapeHtml(localDate)}" value="${escapeHtml(value ?? "")}" aria-label="${escapeHtml(label)}" />
+    <div class="time-field-heading"><span class="signal-entry-heading"><i class="time-icon ${field === "wakeTime" ? "wake" : "bed"}">${icon(iconName, 18)}</i><span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(fromHealth ? "Apple Health" : context)}</small></span></span>${fromHealth ? "" : renderTimeReset(label)}</div>
+    <input type="time" data-checkin-time="${field}" data-time-date="${escapeHtml(localDate)}" ${fromHealth ? `data-health-value="${escapeHtml(value ?? "")}"` : ""} value="${escapeHtml(value ?? "")}" aria-label="${escapeHtml(label)}" />
     <span class="signal-entry-meta"><em class="signal-reading-status ${status.tone}">${status.label}</em><small>${target ? `Target by ${escapeHtml(formatSignalTime(target))}` : "No target"}</small></span>
   </div>`;
 }
 
-function renderCaloriesSignal(value: number | null, target: number | null): string {
+function renderCaloriesSignal(value: number | null, target: number | null, fromHealth = false): string {
   const status = value === null
     ? { tone: "empty", label: "Not recorded" }
     : target === null
@@ -393,7 +405,7 @@ function renderCaloriesSignal(value: number | null, target: number | null): stri
         ? { tone: "in-range", label: "In range" }
         : { tone: "outside", label: "Above target" };
   return `<label class="signal-entry-card">
-    <span class="signal-entry-heading"><i class="time-icon calories">${icon("apple", 18)}</i><span><strong>Calories</strong><small>Daily total</small></span></span>
+    <span class="signal-entry-heading"><i class="time-icon calories">${icon("apple", 18)}</i><span><strong>Calories</strong><small>${fromHealth ? "Apple Health" : "Daily total"}</small></span></span>
     <span class="signal-number-input"><input type="number" inputmode="numeric" min="0" step="1" data-checkin-calories value="${value ?? ""}" aria-label="Calories consumed" placeholder="—"/><small>kcal</small></span>
     <span class="signal-entry-meta"><em class="signal-reading-status ${status.tone}">${status.label}</em><small>${target === null ? "No target" : `Target ≤ ${new Intl.NumberFormat().format(target)}`}</small></span>
   </label>`;

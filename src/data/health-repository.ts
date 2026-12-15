@@ -42,11 +42,11 @@ async function transaction<T>(
   }
 }
 
-export function loadHealthDay(date: string | null) {
+export function loadHealthDay(date: string | null, through = date) {
   return transaction("readonly", store => {
     const status = store.get(importKey) as IDBRequest<ImportStatus | undefined>;
     const bounds = date ? dayTimeline(date) : null;
-    const samples = bounds ? store.index("start").getAll(IDBKeyRange.bound(bounds.start - 48 * hour, bounds.end, false, true)) as IDBRequest<HealthSample[]> : null;
+    const samples = bounds && through ? store.index("start").getAll(IDBKeyRange.bound(bounds.start - 48 * hour, dayTimeline(through).end, false, true)) as IDBRequest<HealthSample[]> : null;
     return () => ({
       lastImport: status.result?.importedAt ?? null,
       lastSource: status.result?.source ?? "file",

@@ -163,10 +163,18 @@ viewing device’s time zone, and sleep is credited to the date a sleep session 
 The dashboard uses one source per step or workout total. For overlapping
 intervals from that source it prioritizes finer intervals and prorates uncovered
 parts of longer intervals. Heart rate ranges use the latest recorded source.
-Dietary energy and macros use one source per day. Net energy requires active and
-basal energy from the same device, ≥95% basal time coverage through the same
-window, and recorded intake. Nutrition exports may summarize a meal at a
-source-assigned time. Exercise minutes use reported workout duration.
+Dietary energy and macros use one source per day. Calories expended combines active
+and resting energy from the same source/device, with at least 95% resting coverage
+through the displayed period. Calorie balance is consumed minus expended and needs
+intake within that same period. Workout calories are the active calories recorded
+on the individual workout and are already represented in daily active energy.
+
+On the importing device, Daily Signals fills in unentered sleep start, wake time,
+and calories consumed. It pairs the longest sleep session's times with the date
+you wake up. Sleep duration counts actual asleep time, including any other sleep
+sessions ending that day. Scheduled yes/no Exercise check-ins are credited when a
+workout starting that date is imported. Manual inputs and day exceptions take
+precedence, and a missing reading cannot confirm an Avoid or mark exercise done.
 
 Health data is stored locally in this browser, outside Supabase and the habit
 backup. Use **Export health backup** for a full JSON copy, **Export a date range**
@@ -180,56 +188,54 @@ fresh export.
 
 ### iPhone Shortcut sync
 
-Routine Command can ingest a recent Apple Health batch from a Shortcut using the
-iPhone clipboard. The one-time setup takes place in the Shortcuts app and
-**Settings → Apple Health**. After setup, daily use requires no export or file.
+**To connect the Shortcut you already made**, call it **Routine Command Health**
+and open **Settings → Apple Health → Enable** in Routine Command on the iPhone.
+Tap **Run iPhone Shortcut**, then return and tap **Sync Apple Health**. Choose
+**Paste** if iOS asks. Running the Shortcut copies the output. The Sync button
+imports it, reports the reading types received, and updates Today. For a first
+test, you only need one reading type, such as Sleep.
 
-1. In Shortcuts on your iPhone, create a Shortcut named **Routine Command Health**.
-2. Add **Find Health Samples**. Start with **Heart Rate** and a **Start Date is
-   in the last 48 hours** filter. Give the Shortcut permission to read from Health
-   when iOS asks. A rolling window means a late upload can include recent missed data.
-3. Add **Repeat with Each** over the found health samples. Format the sample’s
-   start and end dates as ISO 8601 with their offsets
-   (custom format `yyyy-MM-dd'T'HH:mm:ssXXX`). Create a **Dictionary** for each
-   reading using the fields below. Use the sample details for source, value, and
-   unit. Add the dictionary to a variable named **Samples**.
-4. After the repeat, create the outer **Dictionary** with `version` set to the
-   number `1`, `format` set to the text below, and `samples` containing your
-   **Samples** variable. Convert the dictionary to JSON text with **Get Text from Input**.
-5. Use **Copy to Clipboard** on the JSON text. Turn on **Local Only**. Set
-   **Expire At** to a reasonable deadline after the scheduled run. Keep
-   samples out of Shortcut URLs and leave iCloud storage out of the handoff.
-6. In Routine Command, open **Settings → Apple Health → Enable**. Run your Shortcut
-   once. Return to Routine Command and tap **Sync Apple Health** at the top of
-   Today. If iOS displays its paste control, tap **Paste**.
-7. After that first import succeeds, add a **Time of Day** personal automation in
-   Shortcuts to run **Routine Command Health**. Choose **Run Immediately** if offered.
-   The automation prepares the batch. The in-app Sync button imports it.
+**Shortcut output.** In **Find Health Samples**, look back at least 48 hours so
+the query includes yesterday evening. For each result, create a Dictionary with
+`type` from the table below, `sourceName` from Source, `startDate` and `endDate`
+formatted as `yyyy-MM-dd'T'HH:mm:ssXXX`, and `value` and `unit` from the sample.
+Repeat for each reading type and append the dictionaries to one `Samples` list.
+In the last Dictionary set `format` and `version` as shown and set `samples` to
+that list. Feed **Get Text from Input** into **Copy to Clipboard** with
+**Local Only** on. For the first test, add **Quick Look** with the same text
+to see exactly what was copied. Remove Quick Look before scheduling the Shortcut.
+
+| Health reading | `type` value | Sample fields |
+| --- | --- | --- |
+| Sleep | `HKCategoryTypeIdentifierSleepAnalysis` | Use the stage as `value`, such as `Core`, `Deep`, `REM`, or `Asleep`. Omit `unit`. |
+| Dietary Energy / food calories | `HKQuantityTypeIdentifierDietaryEnergyConsumed` | `value` and `unit` such as `kcal`. Health needs a food log source that writes dietary energy. |
+| Active Energy | `HKQuantityTypeIdentifierActiveEnergyBurned` | `value` and `unit` such as `kcal`. |
+| Resting Energy | `HKQuantityTypeIdentifierBasalEnergyBurned` | `value` and `unit` such as `kcal`. Use the same Watch/Health source as Active Energy where possible. |
+| Workouts, if your Shortcut exposes workout records | `HKWorkoutTypeIdentifier` | Use `workoutActivityType` (e.g. `Running`), `duration` with `durationUnit` (`min` or `s`), and the workout's active calories as `totalEnergyBurned` with `totalEnergyBurnedUnit` (`kcal`). Keep `sourceName` and both dates. |
 
 ```json
 {
   "format": "routine-command-health-transfer",
   "version": 1,
   "samples": [{
-    "type": "HKQuantityTypeIdentifierHeartRate",
+    "type": "HKCategoryTypeIdentifierSleepAnalysis",
     "sourceName": "Example watch",
-    "startDate": "2026-12-12T09:30:00-08:00",
-    "endDate": "2026-12-12T09:30:00-08:00",
-    "value": "72",
-    "unit": "count/min"
+    "startDate": "2026-12-11T23:10:00-08:00",
+    "endDate": "2026-12-12T06:50:00-08:00",
+    "value": "Asleep"
   }]
 }
 ```
 
-Add other **Find Health Samples** actions and repeat the same mapping for the
-types your iPhone exposes. Use `HKQuantityTypeIdentifierDietaryEnergyConsumed`
-with `kcal` for dietary energy and `HKQuantityTypeIdentifierStepCount` with
-`count` for steps. Preserve creation date, device, and UUID when Shortcuts
-provides them. Keep the payload below 4 MiB by shortening the rolling window
-if needed.
+**Workouts.** Exercise Minutes and the daily Active Energy total cannot identify
+individual workouts. If the iPhone does not expose a workout-reading action, the
+existing Apple Health XML import is the fallback for per-workout calories. The
+sync will still import sleep and daily calories on their own.
 
-Verify on your iPhone while unlocked first. Check the reading and source in
-Today. Then lock the phone for a scheduled run, unlock it, and tap Sync. Native
-Health permissions and source availability determine which readings are exported.
-This connection stays in your browser storage and can be disabled independently
-of habit sync. Keep the XML route for larger historical imports.
+**After the first successful run**, a **Time of Day → Run Immediately** personal
+automation can prepare the clipboard whenever Apple permits the Shortcut to read
+Health. Verify a scheduled run on your phone before relying on it. Health may be
+unavailable while the phone is locked. A tap on **Sync Apple Health** is still
+required to import the clipboard. If a later copy replaces the batch, run the
+Shortcut again. Keep the transfer below 4 MiB and preserve the source's device,
+creation date, or UUID when available and consistent across successive runs.

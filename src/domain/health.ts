@@ -153,20 +153,27 @@ export function parseHealthJson(text: string, importedAt: string, shortcutOnly =
     data.version !== 1 || !Array.isArray(data.samples)) throw new Error("Expected a health backup or transfer.");
   const transfer = data.format === "routine-command-health-transfer";
   if (shortcutOnly && !transfer) throw new Error("Expected a Shortcut transfer.");
-  return data.samples.map((input: unknown) => {
-    if (!input || typeof input !== "object") throw new Error("Invalid health record.");
+  return data.samples.map((input: unknown, index: number) => {
+    const invalidRecord = () => new Error(transfer
+      ? `Check reading ${index + 1} in the Shortcut. Use a mapped type, a source, and dates with a time zone. Energy readings also need a number and a unit.`
+      : "Invalid health record.");
+    if (!input || typeof input !== "object") throw invalidRecord();
     const record = input as Partial<HealthSample>;
-    const attributes = transfer ? record.attributes ?? input : record.attributes;
+    const rawAttributes = transfer ? record.attributes ?? input : record.attributes;
+    // Shortcuts dictionaries emit measurements as JSON numbers or text.
+    const attributes = transfer && rawAttributes && typeof rawAttributes === "object" && !Array.isArray(rawAttributes)
+      ? Object.fromEntries(Object.entries(rawAttributes).map(([key, value]) => [key, typeof value === "number" ? String(value) : value]))
+      : rawAttributes;
     const metadata = record.metadata ?? [];
     const timestamp = transfer ? importedAt : record.importedAt;
     const details = record.workoutDetails;
     if (!stringRecord(attributes) || typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp)) ||
       !Array.isArray(metadata) || !metadata.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(value => typeof value === "string")) ||
       (details !== undefined && (!Array.isArray(details) || !details.every(detail => detail && typeof detail.name === "string" && stringRecord(detail.attributes))))) {
-      throw new Error("Invalid health record.");
+      throw invalidRecord();
     }
     const sample = makeHealthSample(attributes, metadata, timestamp, details);
-    if (!sample) throw new Error("Unsupported health record.");
+    if (!sample) throw invalidRecord();
     return sample;
   });
 }
@@ -243,12 +250,14 @@ function bestCumulative(records: HealthSample[], start: number, end: number) {
 
 function sleepForDay(records: HealthSample[], start: number, end: number) {
   const totals = [...bySource(records)].map(([key, source]) => {
-    const asleep = source.filter(record => /(?:Asleep(?:Unspecified|Core|Deep|REM)?|^[1345]$)$/.test(record.attributes.value ?? ""))
+    const asleep = source.filter(record => {
+      const stage = (record.attributes.value ?? "").replace(/^HKCategoryValueSleepAnalysis/i, "").replace(/[\s()]+/g, "");
+      return /^(?:asleep(?:unspecified|core|deep|rem)?|core|deep|rem|[1345])$/i.test(stage);
+    })
       .sort((a, b) => a.start - b.start);
     const sessions: Array<{ start: number; end: number; asleep: number }> = [];
     for (const record of asleep) {
       const stop = sampleEnd(record);
-      if (stop > end) continue;
       const last = sessions.at(-1);
       if (!last || record.start - last.end > 2 * hour) sessions.push({ start: record.start, end: stop, asleep: stop - record.start });
       else if (stop > last.end) {
@@ -256,11 +265,24 @@ function sleepForDay(records: HealthSample[], start: number, end: number) {
         last.end = stop;
       }
     }
-    const minutes = sessions.filter(session => session.end > start && session.end <= end)
-      .reduce((total, session) => total + session.asleep / minute, 0);
-    return { key, minutes };
+    const finished = sessions.filter(session => session.end > start && session.end <= end);
+    const minutes = finished.reduce((total, session) => total + session.asleep / minute, 0);
+    const main = finished.sort((a, b) => b.asleep - a.asleep)[0];
+    return { key, minutes, main };
   });
   return totals.filter(total => total.minutes > 0).sort((a, b) => b.minutes - a.minutes)[0];
+}
+
+export function workoutCalories(workout: HealthSample): number | null {
+  const statistics = workout.workoutDetails?.find(detail =>
+    detail.name === "WorkoutStatistics" && detail.attributes.type === metric.active);
+  const amount = statistics?.attributes.sum ?? workout.attributes.totalEnergyBurned;
+  const unit = statistics?.attributes.unit ?? workout.attributes.totalEnergyBurnedUnit;
+  const value = number(amount);
+  if (value === null) return null;
+  if (unit === "kJ") return value / 4.184;
+  if (unit === "J") return value / 4184;
+  return unit === "kcal" || unit === "Cal" ? value : null;
 }
 
 export function summarizeHealthDay(samples: HealthSample[], date: string, now = Date.now()) {
@@ -288,7 +310,9 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   const dietTypes = [metric.intake, metric.protein, metric.carbs, metric.fat];
   const dietSources = [...bySource(dietTypes.flatMap(type => during(byType(type)))
     .filter(record => sampleEnd(record) <= cutoff)).values()];
-  const diet = (dietSources.sort((a, b) => b.length - a.length)[0] ?? []);
+  const diet = (dietSources.sort((a, b) =>
+    b.filter(item => item.attributes.type === metric.intake).length -
+    a.filter(item => item.attributes.type === metric.intake).length || b.length - a.length)[0] ?? []);
   const dietary = (type: string) => {
     const items = diet.filter(item => item.attributes.type === type && item.value !== null);
     if (!items.length) return null;
@@ -300,30 +324,60 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   const basal = bySource(byType(metric.resting));
   const active = bySource(byType(metric.active));
   const energy = [...basal].flatMap(([key, records]) => {
-    const rest = cumulative(records, start, cutoff);
-    const motion = cumulative(active.get(key) ?? [], start, cutoff);
-    return rest.value !== null && motion.value !== null ? [{ rest, motion }] : [];
-  }).sort((a, b) => b.rest.covered - a.rest.covered)[0];
-  const expended = energy && cutoff > start && energy.rest.covered / (cutoff - start) >= 0.95 ?
-    energy.rest.value! + energy.motion.value! : null;
-  const workouts = byType(metric.workout).filter(item => item.start < cutoff && sampleEnd(item) > start);
+    const through = records.reduce((latest, record) => Math.max(latest, Math.min(cutoff, sampleEnd(record))), start);
+    const rest = cumulative(records, start, through);
+    const motion = cumulative(active.get(key) ?? [], start, through);
+    if (rest.value === null || motion.value === null || through <= start || rest.covered / (through - start) < 0.95) return [];
+    return [{ value: rest.value + motion.value, through }];
+  }).sort((a, b) => b.through - a.through)[0];
+  const comparableEnergy = energy && (now < end || energy.through - start >= 0.95 * (end - start)) ? energy : null;
+  const expended = comparableEnergy?.value ?? null;
+  const dietaryEnergy = diet.filter(item => item.attributes.type === metric.intake);
+  const workoutRecords = byType(metric.workout);
+  const workoutsBySession = new Map<string, HealthSample>();
+  for (const workout of during(workoutRecords)) {
+    if (sampleEnd(workout) > now) continue;
+    const activity = workoutName(workout).toLowerCase();
+    const key = JSON.stringify([workout.start, sampleEnd(workout), activity]);
+    const existing = workoutsBySession.get(key);
+    if (!existing || (workoutCalories(existing) === null && workoutCalories(workout) !== null)) {
+      workoutsBySession.set(key, workout);
+    }
+  }
+  const workouts = [...workoutsBySession.values()];
+  const activeCalories = bestCumulative(byType(metric.active), start, cutoff);
   const steps = bestCumulative(byType(metric.steps), start, cutoff);
-  const exercise = bestCumulative(workouts, start, cutoff);
+  const exercise = bestCumulative(workoutRecords.filter(item => item.start < cutoff && sampleEnd(item) > start), start, cutoff);
   const hrv = during(byType(metric.hrv)).at(-1);
   const sleep = sleepForDay(byType(metric.sleep), start, cutoff);
   return {
     latest, buckets, sources: [...new Set(heartRates.map(sampleSource))],
     sleep: sleep?.minutes ?? null,
     sleepSource: sleep?.key,
+    sleepStart: sleep?.main?.start ?? null,
+    wakeTime: sleep?.main?.end ?? null,
     restingHeart: during(byType(metric.restingHeart)).at(-1),
     hrv,
     hrvMethod: hrv?.metadata.some(([key, value]) => /method/i.test(key) && /rmssd/i.test(value)) ? "RMSSD" : "SDNN",
-    intake, expended, active: energy?.motion.value ?? bestCumulative(byType(metric.active), start, cutoff),
-    balance: expended === null || intake === null ? null : intake - expended,
+    intake, expended, expendedThrough: energy?.through ?? null, active: activeCalories,
+    balance: !comparableEnergy || intake === null || dietaryEnergy.some(item => sampleEnd(item) > comparableEnergy.through)
+      ? null : intake - comparableEnergy.value,
     macros: [dietary(metric.protein), dietary(metric.carbs), dietary(metric.fat)],
-    dietaryEnergy: diet.filter(item => item.attributes.type === metric.intake),
+    dietaryEnergy,
     dietSource: diet[0] && sampleSource(diet[0]),
     steps, exercise, workouts,
     partial: now < end,
   };
+}
+
+export type HealthDay = ReturnType<typeof summarizeHealthDay>;
+
+export const localHealthTime = (timestamp: number | null) => {
+  if (timestamp === null) return null;
+  const date = new Date(timestamp);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+};
+
+export function workoutName(sample: HealthSample) {
+  return (sample.attributes.workoutActivityType ?? "Workout").replace(/^HKWorkoutActivityType/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
 }
