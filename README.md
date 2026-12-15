@@ -197,8 +197,9 @@ paste into the text box in the Apple Health settings card and tap **Import paste
 result**. The same box appears on Today when you tap **Sync Apple Health**.
 
 **If your Shortcut already calculates today’s food calories**, copy the total,
-paste it into Routine Command, and tap **Import pasted result**. A single number
-or a total like `1450 kcal` is saved for today's date when you confirm the import.
+paste it into Routine Command, and tap **Import pasted result**. The app previews
+a single number, a total like `1450 kcal`, or the sum of a list of kcal entries.
+It uses today's date when you confirm an undated paste.
 For a dated result that can import directly through Sync, put that total in
 a Text action as `RC Calories|2026-12-15|1450`, replacing the date and number with
 your Shortcut variables. Use **Format Date** on **Current Date** with `yyyy-MM-dd`.

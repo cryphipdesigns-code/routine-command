@@ -4,7 +4,7 @@ import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSampl
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
-import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalorieTotal, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
@@ -39,6 +39,7 @@ const HABIT_COLORS = [
 
 const healthShortcutKey = "routine-command-health-shortcut-v1";
 const healthShortcutLimit = 4 * 1024 * 1024;
+const calorieFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const HABIT_COLOR_NAMES: Record<string, string> = {
   "#3867d6": "Command blue",
   "#0f9f82": "Emerald",
@@ -151,6 +152,10 @@ export class TrackerApp {
     window.addEventListener("pointercancel", finishPointer);
     this.root.addEventListener("input", (event) => {
       const input = event.target;
+      if (input instanceof HTMLTextAreaElement) {
+        this.updateShortcutCaloriePreview(input);
+        return;
+      }
       if (!(input instanceof HTMLInputElement)) return;
       if (input.type === "time") this.saveTimeInput(input);
       if (input.hasAttribute("data-health-hour")) this.selectHealthHour(input.value);
@@ -1152,7 +1157,10 @@ export class TrackerApp {
         const draft = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea")?.value ?? "";
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
         const input = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea");
-        if (input) input.value = draft;
+        if (input) {
+          input.value = draft;
+          this.updateShortcutCaloriePreview(input);
+        }
       }
       if (first && last) {
         const dates = dateRange(first, last);
@@ -1284,17 +1292,29 @@ export class TrackerApp {
       return;
     }
     if (request !== this.healthClipboardRequest || this.healthBusy || !this.healthShortcutEnabled) return;
-    if (plainShortcutCalorieTotal(transfer) !== null) {
+    if (plainShortcutCalories(transfer) !== null) {
       const form = this.root.querySelector<HTMLFormElement>("[data-health-shortcut-paste]");
       const input = form?.querySelector<HTMLTextAreaElement>("textarea");
-      if (input && !input.value) input.value = transfer;
-      this.healthMessage = "Calorie total copied. Tap Import pasted result to save it for today.";
+      if (input && !input.value) {
+        input.value = transfer;
+        this.updateShortcutCaloriePreview(input);
+      }
+      this.healthMessage = "Calories copied. Check the preview, then tap Import pasted result to save it for today.";
       const status = this.root.querySelector(".health-settings .health-message");
       if (status) status.textContent = this.healthMessage;
       this.updateHealthStatus();
       return;
     }
     void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer));
+  }
+
+  private updateShortcutCaloriePreview(input: HTMLTextAreaElement): void {
+    const preview = input.closest("[data-health-shortcut-paste]")?.querySelector("[data-shortcut-calorie-preview]");
+    if (!preview) return;
+    const calories = plainShortcutCalories(input.value);
+    preview.textContent = calories
+      ? `${calorieFormat.format(calories.total)} kcal for today${calories.count > 1 ? ` · ${calories.count} entries` : ""}`
+      : "";
   }
 
   private async importHealthShortcutTransfer(input: string, explicitPaste = false): Promise<string> {
@@ -1318,11 +1338,12 @@ export class TrackerApp {
     this.healthShowPaste = false;
     const paste = this.root.querySelector<HTMLFormElement>("[data-health-shortcut-paste]");
     paste?.reset();
+    const preview = paste?.querySelector("[data-shortcut-calorie-preview]");
+    if (preview) preview.textContent = "";
     if (calorieTotal) {
       const date = calorieTotal.attributes.shortcutCalorieDate!;
       const day = date === todayKey() ? "today" : formatShortDate(date);
-      const total = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(calorieTotal.value!);
-      return `Synced ${total} kcal consumed for ${day}.`;
+      return `Synced ${calorieFormat.format(calorieTotal.value!)} kcal consumed for ${day}.`;
     }
     const categories = [
       [metric.sleep, "sleep"], [metric.intake, "food calories"], [metric.active, "active calories"],

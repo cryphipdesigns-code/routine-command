@@ -178,20 +178,51 @@ export function parseHealthJson(text: string, importedAt: string, shortcutOnly =
   });
 }
 
-export function plainShortcutCalorieTotal(text: string): string | null {
+function singleCalorieAmount(text: string): number | null {
   const match = /^(?:(?:today[’']?s\s+)?(?:total\s+)?calories(?:\s+consumed)?\s*[:=]\s*)?(\d+(?:\.\d+)?|\d{1,3}(?:[,\u00a0\u202f ]\d{3})+(?:\.\d+)?)(?:[ \t]*(?:kcal|calories|cal))?$/i.exec(text.trim());
-  const value = match?.[1]?.replace(/[,\s]/g, "");
-  return value && number(value) !== null ? value : null;
+  return number(match?.[1]?.replace(/[,\s]/g, ""));
+}
+
+export function plainShortcutCalories(text: string): { total: number; count: number } | null {
+  const single = singleCalorieAmount(text);
+  if (single !== null) return { total: single, count: 1 };
+
+  const input = text.trim();
+  let entries: unknown[];
+  if (input.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(input);
+      if (!Array.isArray(parsed)) return null;
+      entries = parsed;
+    } catch {
+      return null;
+    }
+  } else {
+    // Keep thousands separators within a number. Shortcuts can separate its
+    // values by spaces or line breaks, and may include the kcal unit on each.
+    entries = input.replace(/\s+(kcal|calories|cal)\b/gi, "$1")
+      .split(/[\s;]+|,(?!\d{3}(?:[.,\s;]|$))/).filter(Boolean);
+  }
+  if (entries.length < 2) return null;
+  let total = 0;
+  for (const entry of entries) {
+    if (typeof entry !== "number" && typeof entry !== "string") return null;
+    const amount = singleCalorieAmount(String(entry));
+    if (amount === null) return null;
+    total += amount;
+  }
+  if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER / 100) return null;
+  return { total: Math.round(total * 100) / 100, count: entries.length };
 }
 
 export function parseShortcutCalorieTotal(text: string, importedAt: string, dateForPlainTotal?: string): HealthSample | null {
-  const parts = /^RC Calories\|([^|]+)\|(.*)$/i.exec(text);
+  const parts = /^RC Calories\|([^|]+)\|([\s\S]*)$/i.exec(text);
   if (!parts && !dateForPlainTotal && !/^RC Calories\|/i.test(text)) return null;
   const date = parts?.[1] ?? dateForPlainTotal;
-  const value = plainShortcutCalorieTotal(parts?.[2] ?? text);
-  const invalid = () => new Error("Use RC Calories|YYYY-MM-DD|total in the Shortcut’s Text action. Copy a single total in kcal.");
-  if (!value && !/^RC Calories\|/i.test(text)) return null;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !value) throw invalid();
+  const calories = plainShortcutCalories(parts?.[2] ?? text);
+  const invalid = () => new Error("Use RC Calories|YYYY-MM-DD|total in the Shortcut’s Text action. The result must be a calorie total or a list of kcal entries.");
+  if (!calories && !/^RC Calories\|/i.test(text)) return null;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !calories) throw invalid();
   const day = new Date(`${date}T00:00:00Z`);
   if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) throw invalid();
   const { start, end } = dayTimeline(date);
@@ -202,7 +233,7 @@ export function parseShortcutCalorieTotal(text: string, importedAt: string, date
     sourceName: "iPhone Shortcut",
     startDate: new Date(start).toISOString(),
     endDate: new Date(Math.min(end - 1, asOf)).toISOString(),
-    value,
+    value: String(calories.total),
     unit: "kcal",
     uuid: `routine-command-shortcut-calories:${date}`,
     modifiedDate: importedAt,

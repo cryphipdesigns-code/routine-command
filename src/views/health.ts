@@ -22,6 +22,7 @@ export function renderHealthStatus(lastImport: string | null, source = "file", e
 export function renderShortcutPasteForm(busy = false) {
   return `<form class="button-stack health-shortcut-paste" data-health-shortcut-paste>
     <label class="field"><span>Paste the result copied by Shortcuts</span><textarea name="transfer" rows="2" placeholder="For example, 1450 kcal" autocomplete="off" spellcheck="false" required></textarea></label>
+    <p class="health-message" aria-live="polite" data-shortcut-calorie-preview></p>
     <button class="primary-button" type="submit" ${busy ? "disabled" : ""}>Import pasted result</button>
   </form>`;
 }
@@ -41,7 +42,7 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
       <p class="health-message" role="status">${escapeHtml(message)}</p>
       ${shortcutEnabled ? renderShortcutPasteForm(busy) : ""}
       <details><summary>Copy your calorie total</summary>
-        <p class="settings-note">Keep the steps that already get today’s calories. If they return several calorie values, use <strong>Calculate Statistics → Sum</strong> to get one total in kcal.</p>
+        <p class="settings-note">Keep the steps that already get today’s calories. Paste a total or the list of calorie entries here to preview what will be saved for today.</p>
         <p class="settings-note">Copy that total and paste it here to save it for today. To include the date in the copied result, use the following steps.</p>
         <ol class="health-shortcut-steps">
           <li>Add <strong>Format Date</strong> for <strong>Current Date</strong> with the custom format <code>yyyy-MM-dd</code>.</li>

@@ -142,3 +142,31 @@ test("accepts a plain calorie result while the iPhone clipboard prompt is still 
   await page.reload();
   await expect(intake).toHaveValue("1450");
 });
+
+test("previews and imports all eight copied calorie entries instead of the first zero", async ({ page }) => {
+  const copied = "0 0 0 1709.31 0 0 0 415.85";
+  await page.clock.install({ time: new Date("2026-12-15T17:30:00Z") });
+  await page.addInitScript(() => {
+    localStorage.setItem("routine-command-health-shortcut-v1", "enabled");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      readText: async () => "0",
+    } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  const input = page.getByRole("textbox", { name: "Paste the result copied by Shortcuts" });
+  await expect(input).toHaveValue("0");
+  await page.getByRole("button", { name: "Import pasted result" }).click();
+  const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
+  await expect(intake).toHaveValue("0");
+
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  await input.fill(copied);
+  await expect(page.locator("[data-shortcut-calorie-preview]")).toContainText("2,125.16 kcal for today · 8 entries");
+  await expect(intake).toHaveValue("0");
+  await page.getByRole("button", { name: "Import pasted result" }).click();
+  await expect(page.getByText("Synced 2,125.16 kcal consumed for today.")).toBeVisible();
+  await expect(intake).toHaveValue("2125");
+  await page.reload();
+  await expect(intake).toHaveValue("2125");
+});

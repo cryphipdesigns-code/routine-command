@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appleHealthParser, makeHealthSample, metric, parseAppleHealth, parseHealthJson, summarizeHealthDay, type HealthSample } from "../src/domain/health";
+import { appleHealthParser, makeHealthSample, metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthSample } from "../src/domain/health";
 import { dayTimeline, hour } from "../src/domain/operating";
 
 const date = "2026-09-09";
@@ -12,6 +12,16 @@ function sample(type: string, from: number, through: number, value: string | num
 }
 
 describe("Apple Health data", () => {
+  it("sums every copied calorie entry without misreading structured data or unrelated text", () => {
+    for (const value of ["0 0 0 1709.31 0 0 0 415.85", "0\n1,709.31 kcal\n415.85 kcal", "[0,1709.31,415.85]", "0, 1709.31, 415.85"]) {
+      expect(plainShortcutCalories(value)?.total).toBe(2125.16);
+    }
+    expect(plainShortcutCalories("1,450 kcal")).toEqual({ total: 1450, count: 1 });
+    expect(plainShortcutCalories("0 breakfast 415.85")).toBeNull();
+    expect(plainShortcutCalories('{"samples":[]}')).toBeNull();
+    expect(parseShortcutCalorieTotal(`RC Calories|${date}|0\n1709.31\n415.85`, importedAt)?.value).toBe(2125.16);
+  });
+
   it("streams XML categories, workouts, quantities and metadata through the shared validator", async () => {
     const parser = appleHealthParser(importedAt);
     parser.write('<?xml version="1.0"?><!DOCTYPE HealthData [<!ELEMENT HealthData ANY>]><HealthData>');
