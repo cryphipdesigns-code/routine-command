@@ -4,7 +4,7 @@ import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSampl
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
-import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { metric, parseAppleHealthExport, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
@@ -307,7 +307,7 @@ export class TrackerApp {
         this.root.querySelector<HTMLButtonElement>('[data-action="toggle-chart-window"]')?.focus({ preventScroll: true });
         break;
       case "health-header":
-        if (this.healthShortcutEnabled) this.syncHealthShortcut();
+        if (this.useHealthShortcut()) this.syncHealthShortcut();
         else {
           this.store.setActiveView("settings");
           this.root.querySelector("#apple-health-settings")?.scrollIntoView({ block: "start" });
@@ -1191,13 +1191,17 @@ export class TrackerApp {
     return withHealthCheckins(this.store.snapshot, this.healthDays);
   }
 
+  private useHealthShortcut(): boolean {
+    return this.healthShortcutEnabled && (!this.healthLastImport || this.healthLastSource === "shortcut");
+  }
+
   private updateHealthStatus(): void {
     const label = this.root.querySelector<HTMLElement>("[data-health-status]");
-    if (label) label.textContent = this.healthBusy ? "Syncing…" : renderHealthStatus(this.healthLastImport, this.healthLastSource, this.healthShortcutEnabled);
+    if (label) label.textContent = this.healthBusy ? "Updating Apple Health…" : renderHealthStatus(this.healthLastImport, this.healthLastSource, this.healthShortcutEnabled);
     const button = this.root.querySelector<HTMLButtonElement>("[data-health-header]");
     if (button) {
       button.disabled = this.healthBusy;
-      button.setAttribute("aria-label", this.healthShortcutEnabled ? "Sync Apple Health" : "Connect Apple Health");
+      button.setAttribute("aria-label", this.useHealthShortcut() ? "Sync Apple Health" : this.healthLastImport ? "Manage Apple Health" : "Connect Apple Health");
     }
     const result = this.root.querySelector<HTMLElement>("[data-health-sync-result]");
     if (result) {
@@ -1252,6 +1256,8 @@ export class TrackerApp {
     panel?.querySelectorAll("button").forEach(button => { button.disabled = true; });
     const status = panel?.querySelector(".health-message");
     if (status) status.textContent = progress;
+    const settingsStatus = this.root.querySelector(".health-settings .health-message");
+    if (settingsStatus) settingsStatus.textContent = progress;
     try {
       this.healthMessage = await action();
     } catch {
@@ -1358,9 +1364,9 @@ export class TrackerApp {
       const importedAt = new Date().toISOString();
       let result;
       try {
-        result = backup ? { samples: parseHealthJson(await file.text(), importedAt), skipped: 0 } : await parseAppleHealth(file, importedAt);
+        result = backup ? { samples: parseHealthJson(await file.text(), importedAt), skipped: 0 } : await parseAppleHealthExport(file, importedAt);
       } catch {
-        return backup ? "Choose a valid Routine Command backup or Shortcut transfer." : "Choose a valid export.xml from Apple Health.";
+        return backup ? "Choose a valid Routine Command backup or Shortcut transfer." : "Choose a valid export.xml or export ZIP from Apple Health.";
       }
       const skipped = result.skipped ? ` ${result.skipped} invalid or unsupported-unit records skipped.` : "";
       if (!result.samples.length) return `No supported samples found.${skipped}`;

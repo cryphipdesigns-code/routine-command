@@ -142,6 +142,31 @@ export async function parseAppleHealth(file: Blob, importedAt: string) {
   }
 }
 
+export async function parseAppleHealthExport(file: File, importedAt: string) {
+  const header = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (header[0] !== 0x50 || header[1] !== 0x4b) return parseAppleHealth(file, importedAt);
+
+  const { BlobReader, ZipReader } = await import("@zip.js/zip.js");
+  const archive = new ZipReader(new BlobReader(file));
+  try {
+    const entries = (await archive.getEntries()).filter(entry =>
+      !entry.directory && /^(?:[^/]+\/)?export\.xml$/.test(entry.filename));
+    const entry = entries[0];
+    if (entries.length !== 1 || !entry || entry.directory) throw new Error("Expected one Apple Health export.xml in the archive.");
+    const parser = appleHealthParser(importedAt);
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    // Only inflate Health's XML entry. GPS routes, clinical files and any
+    // other entries in the export archive never enter the health importer.
+    await entry.getData(new WritableStream<Uint8Array>({
+      write: chunk => parser.write(decoder.decode(chunk, { stream: true })),
+    }), { checkSignature: true, useWebWorkers: false });
+    parser.write(decoder.decode());
+    return parser.finish();
+  } finally {
+    await archive.close();
+  }
+}
+
 function stringRecord(input: unknown): input is Attributes {
   return !!input && typeof input === "object" && !Array.isArray(input) &&
     Object.values(input).every(value => typeof value === "string");
@@ -374,7 +399,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   }
   const dietTypes = [metric.intake, metric.protein, metric.carbs, metric.fat];
   const dietaryRecords = dietTypes.flatMap(type => during(byType(type))).filter(record => sampleEnd(record) <= cutoff);
-  const shortcutCalories = dietaryRecords.find(record => record.attributes.shortcutCalorieDate === date);
+  const shortcutTotal = dietaryRecords.find(record => record.attributes.shortcutCalorieDate === date);
   const dietSources = [...bySource(dietaryRecords.filter(record => !record.attributes.shortcutCalorieDate)).values()];
   const diet = (dietSources.sort((a, b) =>
     b.filter(item => item.attributes.type === metric.intake).length -
@@ -386,6 +411,8 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
       Math.max(item.start, other.start) < Math.min(sampleEnd(item), sampleEnd(other))))) return null;
     return items.reduce((total, item) => total + item.value!, 0);
   };
+  const recordedIntake = diet.filter(item => item.attributes.type === metric.intake);
+  const shortcutCalories = recordedIntake.length ? undefined : shortcutTotal;
   const intake = shortcutCalories?.value ?? dietary(metric.intake);
   const basal = bySource(byType(metric.resting));
   const active = bySource(byType(metric.active));
@@ -398,7 +425,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   }).sort((a, b) => b.through - a.through)[0];
   const comparableEnergy = energy && (now < end || energy.through - start >= 0.95 * (end - start)) ? energy : null;
   const expended = comparableEnergy?.value ?? null;
-  const dietaryEnergy = shortcutCalories ? [shortcutCalories] : diet.filter(item => item.attributes.type === metric.intake);
+  const dietaryEnergy = shortcutCalories ? [shortcutCalories] : recordedIntake;
   const workoutRecords = byType(metric.workout);
   const workoutsBySession = new Map<string, HealthSample>();
   for (const workout of during(workoutRecords)) {

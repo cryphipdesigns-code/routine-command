@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
+    "@zip.js/zip.js": "2.27.0",
     "saxes": "6.0.0"
   }
 }

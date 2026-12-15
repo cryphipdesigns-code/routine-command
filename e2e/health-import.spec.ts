@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { BlobWriter, TextReader, ZipWriter } from "@zip.js/zip.js";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
@@ -20,6 +21,79 @@ function appleExport(records: string): Buffer {
     <!DOCTYPE HealthData [<!ELEMENT HealthData (Record*)>]>
     <HealthData locale="en_US">${records}</HealthData>`);
 }
+
+async function healthZip(xml: Buffer, entry = "apple_health_export/export.xml"): Promise<Buffer> {
+  const zip = new ZipWriter(new BlobWriter());
+  await zip.add(entry, new TextReader(xml.toString("utf8")), { useWebWorkers: false, level: 6 });
+  await zip.add("apple_health_export/export_cda.xml", new TextReader("not read by Routine Command"));
+  return Buffer.from(await (await zip.close()).arrayBuffer());
+}
+
+test("imports the original Apple Health ZIP and uses correctly dated data in Daily Signals", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-15T17:30:00Z"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect Apple Health" }).click();
+  const health = page.locator(".health-settings");
+  const status = health.getByRole("status");
+  const picker = health.locator("#appleHealthFile");
+  const at = (time: string, day = "15") => `2026-12-${day} ${time}:00 -0800`;
+  const quantity = (name: string, start: string, end: string, value: number, source = "Watch") =>
+    `<Record type="HKQuantityTypeIdentifier${name}" startDate="${start}" endDate="${end}" unit="kcal" value="${value}" sourceName="${source}"/>`;
+  const sleep = (start: string, end: string, value: string) =>
+    `<Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="${start}" endDate="${end}" sourceName="Watch" value="HKCategoryValueSleepAnalysis${value}"/>`;
+  const records = [
+    sleep(at("22:30", "14"), at("02:30"), "AsleepCore"),
+    sleep(at("02:30"), at("03:00"), "Awake"),
+    sleep(at("03:00"), at("06:30"), "AsleepREM"),
+    quantity("BasalEnergyBurned", at("00:00"), at("09:00"), 610),
+    quantity("ActiveEnergyBurned", at("07:00"), at("09:00"), 400),
+    quantity("DietaryEnergyConsumed", at("19:29", "11"), at("19:29", "11"), 1700.5, "Food log"),
+    quantity("DietaryEnergyConsumed", at("07:50"), at("07:50"), 265.85, "Food log"),
+    quantity("DietaryEnergyConsumed", at("08:45"), at("08:45"), 150, "Food log"),
+    `<Workout workoutActivityType="HKWorkoutActivityTypeRunning" sourceName="Watch" startDate="${at("07:15")}" endDate="${at("07:50")}" duration="35" durationUnit="min">
+      <WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" startDate="${at("07:15")}" endDate="${at("07:50")}" sum="300" unit="kcal"/>
+    </Workout>`,
+  ];
+  const xml = appleExport(records.join(""));
+  const zip = { name: "export.zip", mimeType: "application/zip", buffer: await healthZip(xml) };
+  const badZip = { ...zip, buffer: await healthZip(xml, "apple_health_export/other.xml") };
+  await picker.setInputFiles(badZip);
+  await expect(status).toContainText("Choose a valid export.xml or export ZIP");
+
+  // A bogus pasted daily total from the old flow must not mask real meals.
+  await health.getByText("Existing iPhone Shortcut (optional)", { exact: true }).click();
+  await health.getByRole("button", { name: "Enable iPhone Shortcut" }).click();
+  await health.getByRole("textbox", { name: "Paste the result copied by Shortcuts" }).fill("0");
+  await health.getByRole("button", { name: "Import pasted result" }).click();
+  await expect(status).toHaveText("Synced 0 kcal consumed for today.");
+
+  const chooser = page.waitForEvent("filechooser");
+  await health.getByRole("button", { name: "Import Apple Health export" }).click();
+  await (await chooser).setFiles(zip);
+  await expect(status).toHaveText("Added 9 samples. 0 already stored.");
+  await picker.setInputFiles(zip);
+  await expect(status).toHaveText("Added 0 samples. 9 already stored.");
+
+  await page.locator('[data-view="today"]:visible').first().click();
+  const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
+  await expect(intake).toHaveValue("416");
+  await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
+  await expect(page.locator('[data-checkin-time="wakeTime"]')).toHaveValue("06:30");
+  await expect(page.locator(".physiology-panel")).toContainText("7h 30m");
+  const nutrition = page.locator(".nutrition-panel");
+  const energyTile = (label: string) => nutrition.locator(".command-metric").filter({ has: page.getByText(label, { exact: true }) });
+  await expect(energyTile("Expended")).toContainText("1,010 kcal");
+  await expect(energyTile("Net balance")).toContainText("-594 kcal");
+  const exercise = page.locator('[data-habit-card-id="habit-exercise"]');
+  await expect(exercise).toContainText("Done via Apple Health");
+  await exercise.getByText("Workout details").click();
+  await expect(exercise).toContainText("Running");
+  await expect(exercise).toContainText("300 kcal");
+  await page.reload();
+  await expect(intake).toHaveValue("416");
+  await page.getByRole("button", { name: "Manage Apple Health" }).click();
+  await expect(health.getByRole("button", { name: "Import Apple Health export" })).toBeVisible();
+});
 
 test("imports, reviews, and restores local Apple Health samples independently of habit data", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-11-01T21:00:00Z"));

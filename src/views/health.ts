@@ -31,7 +31,13 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
   const disabled = busy ? "disabled" : "";
   return `
     <div class="section-heading"><h2>Apple Health</h2></div>
-    <div class="health-shortcut-setup">
+    <p class="settings-note">On iPhone, open <strong>Health → profile → Export All Health Data</strong> and save the ZIP to Files. Select it here as-is. Nothing is uploaded.</p>
+    <div class="button-stack">
+      <button class="primary-button wide" data-action="import-health" ${disabled}>${icon("upload", 18)} Import Apple Health export</button>
+      <input id="appleHealthFile" type="file" accept=".zip,.xml,application/zip,application/x-zip-compressed,application/xml,text/xml" hidden />
+    </div>
+    <p class="health-message" role="status">${escapeHtml(message)}</p>
+    <details class="health-shortcut-setup" ${shortcutEnabled ? "open" : ""}><summary>Existing iPhone Shortcut (optional)</summary>
       <div class="setting-row"><div><strong>iPhone Shortcut</strong><span>Run in Shortcuts, return here, then tap Sync to import.</span></div>
         <button class="secondary-button small" data-action="toggle-health-shortcut" aria-label="${shortcutEnabled ? "Disable" : "Enable"} iPhone Shortcut" ${disabled}>${shortcutEnabled ? "Disable" : "Enable"}</button>
       </div>
@@ -39,7 +45,6 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
         <a class="secondary-button" data-action="run-health-shortcut" href="${appleHealthShortcut}">Run iPhone Shortcut</a>
         <button class="primary-button" data-action="sync-health-shortcut" ${disabled}>Sync Apple Health</button>
       </div>` : ""}
-      <p class="health-message" role="status">${escapeHtml(message)}</p>
       ${shortcutEnabled ? renderShortcutPasteForm(busy) : ""}
       <details><summary>Copy your calorie total</summary>
         <p class="settings-note">Keep the steps that already get today’s calories. Paste a total or the list of calorie entries here to preview what will be saved for today.</p>
@@ -50,7 +55,7 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
           <li>Add <strong>Copy to Clipboard</strong> with that Text as its input and <strong>Local Only</strong> on. Run your Shortcut, return here, then tap <strong>Sync Apple Health</strong>. Choose <strong>Paste</strong> if asked.</li>
         </ol>
       </details>
-      <details ${!lastImport ? "open" : ""}><summary>Set up the iPhone Shortcut</summary>
+      <details><summary>Set up the iPhone Shortcut</summary>
         <ol class="health-shortcut-steps">
           <li>Name your existing Shortcut <strong>Routine Command Health</strong> to use the Run button here.</li>
           <li>Start with Sleep or use the readings you already found. Send them as JSON using <strong>Copy to Clipboard</strong> with <strong>Local Only</strong> enabled.</li>
@@ -70,11 +75,8 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
           <p class="settings-note">Collect those dictionaries in a Samples list. In a final Dictionary, set <code>format</code> to <code>routine-command-health-transfer</code>, <code>version</code> to the number <code>1</code>, and <code>samples</code> to the Samples list. Send that through <strong>Get Text from Input</strong> to <strong>Copy to Clipboard</strong>.</p>
         </details>
       </details>
-    </div>
-    <p class="settings-note">For a full history import, export your Health data and choose the unzipped <strong>export.xml</strong>.</p>
+    </details>
     <div class="button-stack">
-      <button class="secondary-button wide" data-action="import-health" ${disabled}>${icon("upload", 18)} Import Apple Health XML</button>
-      <input id="appleHealthFile" type="file" accept=".xml,application/xml,text/xml" hidden />
       <button class="secondary-button wide" data-action="restore-health" ${disabled}>${icon("upload", 18)} Import Shortcut JSON or restore backup</button>
       <input id="healthBackupFile" type="file" accept=".json,application/json" hidden />
       ${lastImport ? `

@@ -151,10 +151,13 @@ confirmed occurrence times continue to count toward adherence.
 
 ## Apple Health import
 
-In Health on iPhone, open your profile and tap **Export All Health Data**.
-Unzip in Files and select `export.xml` under **Settings → Apple Health**.
-The importer streams XML and retains the supported records in memory for one
-atomic save. It accepts heart rate, resting HR, SDNN HRV, sleep stages, steps,
+In Health on iPhone, open your profile, tap **Export All Health Data**, and save
+the ZIP to Files. In Routine Command, open **Settings → Apple Health → Import
+Apple Health export** and pick the ZIP as-is. No Shortcut or subscription is
+needed. To refresh data, export again and select the new file. A standalone
+`export.xml` still works. The importer streams only the main XML and retains
+the supported records in memory for one atomic save. It accepts heart rate,
+resting HR, SDNN HRV, sleep stages, steps,
 active and basal energy, workouts, dietary energy and nutrients, respiratory
 rate, oxygen saturation, weight, and Apple exercise time. Original timestamps,
 offsets, units, and metadata stay with the sample. Historical days use the
@@ -186,10 +189,11 @@ Apple Health XML does not reliably identify edits under a new ID or deleted
 records. To remove those stale records, clear local health history and import a
 fresh export.
 
-### iPhone Shortcut sync
+### Legacy iPhone Shortcut sync (optional)
 
 **To connect the Shortcut you already made**, call it **Routine Command Health**
-and open **Settings → Apple Health → Enable** in Routine Command on the iPhone.
+and open **Settings → Apple Health → Existing iPhone Shortcut → Enable** in
+Routine Command on the iPhone.
 Tap **Run iPhone Shortcut**, then return and tap **Sync Apple Health**. Choose
 **Paste** if iOS asks. Running the Shortcut copies the output. The Sync button
 imports it, reports the reading types received, and updates Today. You can also
@@ -205,8 +209,8 @@ a Text action as `RC Calories|2026-12-15|1450`, replacing the date and number wi
 your Shortcut variables. Use **Format Date** on **Current Date** with `yyyy-MM-dd`.
 Send that Text to **Copy to Clipboard** with **Local Only** on. This sends one
 daily total in kcal. A new total for the same date replaces the earlier total.
-The app uses that total for intake rather than adding individual meal entries to
-it. For sleep, energy expenditure, and workouts, use the sample format below.
+The app uses that total only if it has no individual meal entries for the date.
+For sleep, energy expenditure, and workouts, use the sample format below.
 
 **Shortcut output.** In **Find Health Samples**, look back at least 48 hours so
 the query includes yesterday evening. For each result, create a Dictionary with

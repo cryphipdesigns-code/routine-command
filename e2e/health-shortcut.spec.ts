@@ -19,6 +19,7 @@ test("imports recent Shortcut readings from Today with one action and skips dupl
   await page.goto("/");
   await page.getByRole("button", { name: "Connect Apple Health" }).click();
   const health = page.locator(".health-settings");
+  await health.getByText("Existing iPhone Shortcut (optional)", { exact: true }).click();
   await health.getByRole("button", { name: "Enable iPhone Shortcut", exact: true }).click();
   await expect(health.getByRole("link", { name: "Run iPhone Shortcut" })).toHaveAttribute("href", /shortcuts:\/\/run-shortcut/);
   await page.locator('[data-view="today"]:visible').first().click();
