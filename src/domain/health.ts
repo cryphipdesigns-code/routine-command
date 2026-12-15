@@ -178,6 +178,32 @@ export function parseHealthJson(text: string, importedAt: string, shortcutOnly =
   });
 }
 
+export function parseShortcutCalorieTotal(text: string, importedAt: string): HealthSample | null {
+  if (!text.startsWith("RC Calories|")) return null;
+  const match = /^RC Calories\|([0-9]{4}-[0-9]{2}-[0-9]{2})\|[ \t]*([0-9]+(?:\.[0-9]+)?|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)(?:[ \t]*(?:kcal|calories))?$/i.exec(text);
+  const invalid = () => new Error("Use RC Calories|YYYY-MM-DD|total in the Shortcut’s Text action. Copy a single total in kcal.");
+  if (!match?.[1] || !match[2]) throw invalid();
+  const date = match[1];
+  const day = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) throw invalid();
+  const { start, end } = dayTimeline(date);
+  const asOf = Date.parse(importedAt);
+  if (!Number.isFinite(asOf) || start > asOf) throw invalid();
+  const sample = makeHealthSample({
+    type: metric.intake,
+    sourceName: "iPhone Shortcut",
+    startDate: new Date(start).toISOString(),
+    endDate: new Date(Math.min(end - 1, asOf)).toISOString(),
+    value: match[2].replaceAll(",", ""),
+    unit: "kcal",
+    uuid: `routine-command-shortcut-calories:${date}`,
+    modifiedDate: importedAt,
+    shortcutCalorieDate: date,
+  }, [], importedAt);
+  if (!sample) throw invalid();
+  return sample;
+}
+
 export const sampleEnd = (sample: HealthSample) => sample.end ?? healthTime(sample.attributes.endDate ?? "");
 export const sampleSource = (sample: HealthSample) => sample.attributes.sourceName ?? "Unknown source";
 export const sourceKey = (sample: HealthSample) => sampleSource(sample) + "\u0000" +
@@ -308,8 +334,9 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
     bucket.count++;
   }
   const dietTypes = [metric.intake, metric.protein, metric.carbs, metric.fat];
-  const dietSources = [...bySource(dietTypes.flatMap(type => during(byType(type)))
-    .filter(record => sampleEnd(record) <= cutoff)).values()];
+  const dietaryRecords = dietTypes.flatMap(type => during(byType(type))).filter(record => sampleEnd(record) <= cutoff);
+  const shortcutCalories = dietaryRecords.find(record => record.attributes.shortcutCalorieDate === date);
+  const dietSources = [...bySource(dietaryRecords.filter(record => !record.attributes.shortcutCalorieDate)).values()];
   const diet = (dietSources.sort((a, b) =>
     b.filter(item => item.attributes.type === metric.intake).length -
     a.filter(item => item.attributes.type === metric.intake).length || b.length - a.length)[0] ?? []);
@@ -320,7 +347,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
       Math.max(item.start, other.start) < Math.min(sampleEnd(item), sampleEnd(other))))) return null;
     return items.reduce((total, item) => total + item.value!, 0);
   };
-  const intake = dietary(metric.intake);
+  const intake = shortcutCalories?.value ?? dietary(metric.intake);
   const basal = bySource(byType(metric.resting));
   const active = bySource(byType(metric.active));
   const energy = [...basal].flatMap(([key, records]) => {
@@ -332,7 +359,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
   }).sort((a, b) => b.through - a.through)[0];
   const comparableEnergy = energy && (now < end || energy.through - start >= 0.95 * (end - start)) ? energy : null;
   const expended = comparableEnergy?.value ?? null;
-  const dietaryEnergy = diet.filter(item => item.attributes.type === metric.intake);
+  const dietaryEnergy = shortcutCalories ? [shortcutCalories] : diet.filter(item => item.attributes.type === metric.intake);
   const workoutRecords = byType(metric.workout);
   const workoutsBySession = new Map<string, HealthSample>();
   for (const workout of during(workoutRecords)) {
@@ -364,7 +391,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
       ? null : intake - comparableEnergy.value,
     macros: [dietary(metric.protein), dietary(metric.carbs), dietary(metric.fat)],
     dietaryEnergy,
-    dietSource: diet[0] && sampleSource(diet[0]),
+    dietSource: shortcutCalories ? sampleSource(shortcutCalories) : diet[0] && sampleSource(diet[0]),
     steps, exercise, workouts,
     partial: now < end,
   };

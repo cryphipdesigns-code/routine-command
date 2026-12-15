@@ -24,13 +24,28 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
   return `
     <div class="section-heading"><h2>Apple Health</h2></div>
     <div class="health-shortcut-setup">
-      <div class="setting-row"><div><strong>iPhone Shortcut</strong><span>Run the Shortcut, then tap Sync to bring its readings into Routine Command.</span></div>
+      <div class="setting-row"><div><strong>iPhone Shortcut</strong><span>Run in Shortcuts, return here, then tap Sync to import.</span></div>
         <button class="secondary-button small" data-action="toggle-health-shortcut" aria-label="${shortcutEnabled ? "Disable" : "Enable"} iPhone Shortcut" ${disabled}>${shortcutEnabled ? "Disable" : "Enable"}</button>
       </div>
       ${shortcutEnabled ? `<div class="button-stack">
+        <a class="secondary-button" data-action="run-health-shortcut" href="${appleHealthShortcut}">Run iPhone Shortcut</a>
         <button class="primary-button" data-action="sync-health-shortcut" ${disabled}>Sync Apple Health</button>
-        <a class="secondary-button" href="${appleHealthShortcut}">Run iPhone Shortcut</a>
       </div>` : ""}
+      <p class="health-message" role="status">${escapeHtml(message)}</p>
+      ${shortcutEnabled ? `<details><summary>Paste Shortcut result</summary>
+        <form id="healthShortcutPasteForm" class="button-stack">
+          <label class="field"><span>Paste the result copied by Shortcuts</span><textarea name="transfer" rows="2" autocomplete="off" spellcheck="false" required></textarea></label>
+          <button class="secondary-button" ${disabled}>Import pasted result</button>
+        </form>
+      </details>` : ""}
+      <details ${!lastImport ? "open" : ""}><summary>Copy your calorie total</summary>
+        <p class="settings-note">Keep the steps that already get today’s calories. If they return several calorie values, use <strong>Calculate Statistics → Sum</strong> to get one total in kcal.</p>
+        <ol class="health-shortcut-steps">
+          <li>Add <strong>Format Date</strong> for <strong>Current Date</strong> with the custom format <code>yyyy-MM-dd</code>.</li>
+          <li>Add a <strong>Text</strong> action with <code>RC Calories|</code>, the <strong>Formatted Date</strong> variable, a second <code>|</code>, and your calorie total variable. It should look like <code>RC Calories|2026-12-15|1450</code>.</li>
+          <li>Add <strong>Copy to Clipboard</strong> with that Text as its input and <strong>Local Only</strong> on. Run your Shortcut, return here, then tap <strong>Sync Apple Health</strong>. Choose <strong>Paste</strong> if asked.</li>
+        </ol>
+      </details>
       <details ${!lastImport ? "open" : ""}><summary>Set up the iPhone Shortcut</summary>
         <ol class="health-shortcut-steps">
           <li>Name your existing Shortcut <strong>Routine Command Health</strong> to use the Run button here.</li>
@@ -67,8 +82,7 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
         </form></details>
         <button class="danger-button" data-action="clear-health" ${disabled}>Delete health history</button>` : ""}
     </div>
-    <p class="settings-note">${lastImport ? `Last import ${escapeHtml(Date.parse(lastImport) ? new Date(lastImport).toLocaleString() : "")}` : "No health data imported yet."}</p>
-    <p class="health-message" role="status">${escapeHtml(message)}</p>`;
+    <p class="settings-note">${lastImport ? `Last import ${escapeHtml(Date.parse(lastImport) ? new Date(lastImport).toLocaleString() : "")}` : "No health data imported yet."}</p>`;
 }
 
 function tile(label: string, value: string, sub = "Unavailable", kind = "") {
@@ -177,10 +191,10 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
         ${tile("Exercise", amount(data.exercise, "min"), data.exercise === null ? "Unavailable" : "")}
       </dl>
       ${dietaryEnergy.length || data.workouts.length ? `<div class="nutrition-details">
-        ${dietaryEnergy.length ? `<details><summary>${dietaryEnergy.length} recorded ${dietaryEnergy.length === 1 ? "entry" : "entries"}</summary>
-          <p class="settings-note">Source timestamps may differ from meal times.</p>
+        ${dietaryEnergy.length ? `<details><summary>${dietaryEnergy[0]?.attributes.shortcutCalorieDate ? "Imported daily total" : `${dietaryEnergy.length} recorded ${dietaryEnergy.length === 1 ? "entry" : "entries"}`}</summary>
+          ${dietaryEnergy[0]?.attributes.shortcutCalorieDate ? "" : '<p class="settings-note">Source timestamps may differ from meal times.</p>'}
           <ul class="health-intake-list">${dietaryEnergy.slice(-5).reverse().map(sample => `<li><strong>${format(sample.value, "kcal")}</strong>
-            <span>${escapeHtml(time.format(sample.start))} · ${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}
+            <span>${sample.attributes.shortcutCalorieDate ? "" : `${escapeHtml(time.format(sample.start))} · `}${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}
         ${data.workouts.length ? `<details><summary>Workouts</summary><ul class="health-intake-list">${data.workouts.map(sample => {
           const calories = workoutCalories(sample);
           return `<li><strong>${escapeHtml(workoutName(sample))}</strong><span>${format(sample.value, "min")}${calories !== null ? ` · ${amount(calories, "kcal")}` : ""} · ${escapeHtml(sampleSource(sample))}</span></li>`;

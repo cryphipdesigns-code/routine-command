@@ -75,7 +75,8 @@ export function saveHealthSamples(samples: HealthSample[], importedAt: string, s
       const request = store.get(sample.id) as IDBRequest<HealthSample | undefined>;
       request.onsuccess = () => {
         const existing = request.result;
-        if (existing && sourceRevision(sample) > sourceRevision(existing)) {
+        if (existing && sourceRevision(sample) > sourceRevision(existing) &&
+          (!sample.attributes.shortcutCalorieDate || existing.value !== sample.value)) {
           store.put(sample);
           revised++;
         }

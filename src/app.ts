@@ -4,7 +4,7 @@ import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSampl
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
-import { metric, parseAppleHealth, parseHealthJson, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, summarizeHealthDay, type HealthDay } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
@@ -311,6 +311,15 @@ export class TrackerApp {
         break;
       case "sync-health-shortcut":
         this.syncHealthShortcut();
+        break;
+      case "run-health-shortcut":
+        if (!this.healthShortcutEnabled || this.healthBusy) {
+          event.preventDefault();
+          break;
+        }
+        this.healthMessage = "When Shortcuts finishes, switch back here and tap Sync Apple Health.";
+        const message = this.root.querySelector(".health-message");
+        if (message) message.textContent = this.healthMessage;
         break;
       case "jump-checklist": {
         const heading = this.root.querySelector<HTMLElement>("#scheduled-title");
@@ -799,6 +808,12 @@ export class TrackerApp {
 
   private handleSubmit(event: SubmitEvent): void {
     const form = event.target as HTMLFormElement;
+    if (form.id === "healthShortcutPasteForm") {
+      event.preventDefault();
+      const transfer = String(new FormData(form).get("transfer") ?? "");
+      if (this.healthShortcutEnabled) void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer));
+      return;
+    }
     if (form.matches("#exceptionForm")) {
       event.preventDefault();
       const data = new FormData(form);
@@ -1226,27 +1241,44 @@ export class TrackerApp {
         // Safari may display its native Paste control for a Shortcut's clipboard.
         transfer = await navigator.clipboard.readText();
       } catch {
-        return "Allow Paste to import the readings prepared by your Shortcut.";
+        return "Clipboard access was blocked. Try Sync again and choose Paste, or use Paste Shortcut result in Settings → Apple Health.";
       }
-      if (!transfer.trim()) return "The clipboard is empty. Run the Shortcut with Copy to Clipboard, then tap Sync again.";
-      if (transfer.length > healthShortcutLimit) return "Use a shorter time window in your Shortcut and sync again.";
-      const now = new Date().toISOString();
-      let samples;
-      try {
-        samples = parseHealthJson(transfer, now, true);
-      } catch (error) {
-        return error instanceof Error && error.message.startsWith("Check reading ") ? error.message : "The clipboard doesn’t contain a Routine Command Health transfer.";
-      }
-      if (!samples.length) return "The Shortcut found no health readings in its time window.";
-      const { added, revised } = await saveHealthSamples(samples, now, "shortcut");
-      this.healthDays.clear();
-      const categories = [
-        [metric.sleep, "sleep"], [metric.intake, "food calories"], [metric.active, "active calories"],
-        [metric.resting, "resting calories"], [metric.workout, "workouts"], [metric.heart, "heart rate"],
-      ].filter(([type]) => samples.some(sample => sample.attributes.type === type)).map(([, label]) => label);
-      const summary = added ? `Synced ${added} new ${added === 1 ? "sample" : "samples"}.${categories.length ? ` Received ${categories.join(", ")}.` : ""}` : "Health is up to date.";
-      return revised ? `${summary} Updated ${revised} ${revised === 1 ? "record" : "records"}.` : summary;
+      return this.importHealthShortcutTransfer(transfer);
     });
+  }
+
+  private async importHealthShortcutTransfer(input: string): Promise<string> {
+    const transfer = input.trim();
+    if (!transfer) return "There’s no copied result. Add Copy to Clipboard after the Shortcut builds its result, run it again, then tap Sync.";
+    if (transfer.length > healthShortcutLimit) return "Use a shorter time window in your Shortcut and sync again.";
+    const now = new Date().toISOString();
+    let calorieTotal;
+    let samples;
+    try {
+      calorieTotal = parseShortcutCalorieTotal(transfer, now);
+      samples = calorieTotal ? [calorieTotal] : parseHealthJson(transfer, now, true);
+    } catch (error) {
+      if (error instanceof Error && /^(Check reading |Use RC Calories\|)/.test(error.message)) return error.message;
+      if (/^[\d,.]+(?:\s*(?:kcal|calories))?$/i.test(transfer)) {
+        return "Your Shortcut copied a number. Add the dated RC Calories line shown under Copy your calorie total in Settings → Apple Health.";
+      }
+      return "The clipboard doesn’t contain a Routine Command Health transfer.";
+    }
+    if (!samples.length) return "The Shortcut found no health readings in its time window.";
+    const { added, revised } = await saveHealthSamples(samples, now, "shortcut");
+    this.healthDays.clear();
+    if (calorieTotal) {
+      const date = calorieTotal.attributes.shortcutCalorieDate!;
+      const day = date === todayKey() ? "today" : formatShortDate(date);
+      const total = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(calorieTotal.value!);
+      return `Synced ${total} kcal consumed for ${day}.`;
+    }
+    const categories = [
+      [metric.sleep, "sleep"], [metric.intake, "food calories"], [metric.active, "active calories"],
+      [metric.resting, "resting calories"], [metric.workout, "workouts"], [metric.heart, "heart rate"],
+    ].filter(([type]) => samples.some(sample => sample.attributes.type === type)).map(([, label]) => label);
+    const summary = added ? `Synced ${added} new ${added === 1 ? "sample" : "samples"}.${categories.length ? ` Received ${categories.join(", ")}.` : ""}` : "Health is up to date.";
+    return revised ? `${summary} Updated ${revised} ${revised === 1 ? "record" : "records"}.` : summary;
   }
 
   private importHealthFile(file: File, backup: boolean): void {

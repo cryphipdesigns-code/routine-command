@@ -81,3 +81,43 @@ test("a Shortcut batch fills daily signals and credits a recorded workout while 
   await expect(exercise).toContainText("Skipped");
   await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
 });
+
+test("imports a dated calorie total, updates it without double counting, and offers manual paste", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-15T17:30:00Z") });
+  await page.addInitScript(() => {
+    localStorage.setItem("routine-command-health-shortcut-v1", "enabled");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => {
+      const text = sessionStorage.getItem("test-clipboard");
+      if (text === null) throw new DOMException("Paste denied", "NotAllowedError");
+      return text;
+    } } });
+  });
+  await page.goto("/");
+
+  await page.locator('[data-view="settings"]:visible').first().click();
+  const health = page.locator(".health-settings");
+  const status = health.getByRole("status");
+  await page.evaluate(() => document.addEventListener("click", event => {
+    if ((event.target as HTMLElement).closest('[data-action="run-health-shortcut"]')) event.preventDefault();
+  }));
+  await health.getByRole("link", { name: "Run iPhone Shortcut" }).click();
+  await expect(status).toContainText("switch back here and tap Sync Apple Health");
+  await health.getByRole("button", { name: "Sync Apple Health" }).click();
+  await expect(status).toContainText("Clipboard access was blocked");
+  await health.getByText("Paste Shortcut result", { exact: true }).click();
+  await health.getByRole("textbox", { name: "Paste the result copied by Shortcuts" }).fill("RC Calories|2026-12-15|1,450 kcal");
+  await health.getByRole("button", { name: "Import pasted result" }).click();
+  await expect(status).toHaveText("Synced 1,450 kcal consumed for today.");
+
+  await page.locator('[data-view="today"]:visible').first().click();
+  const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
+  await expect(intake).toHaveValue("1450");
+  await page.evaluate(() => sessionStorage.setItem("test-clipboard", "RC Calories|2026-12-15|1575"));
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  await expect(intake).toHaveValue("1575");
+  await page.reload();
+  await expect(intake).toHaveValue("1575");
+  await page.getByRole("button", { name: "Next day", exact: true }).click();
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  await expect(intake).toHaveValue("");
+});

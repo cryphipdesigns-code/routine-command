@@ -192,8 +192,16 @@ fresh export.
 and open **Settings → Apple Health → Enable** in Routine Command on the iPhone.
 Tap **Run iPhone Shortcut**, then return and tap **Sync Apple Health**. Choose
 **Paste** if iOS asks. Running the Shortcut copies the output. The Sync button
-imports it, reports the reading types received, and updates Today. For a first
-test, you only need one reading type, such as Sleep.
+imports it, reports the reading types received, and updates Today. If clipboard
+access fails, use **Paste Shortcut result** in the same settings card.
+
+**If your Shortcut already calculates today’s food calories**, put that total in
+a Text action as `RC Calories|2026-12-15|1450`, replacing the date and number with
+your Shortcut variables. Use **Format Date** on **Current Date** with `yyyy-MM-dd`.
+Send that Text to **Copy to Clipboard** with **Local Only** on. This sends one
+daily total in kcal. A new total for the same date replaces the earlier total.
+The app uses that total for intake rather than adding individual meal entries to
+it. For sleep, energy expenditure, and workouts, use the sample format below.
 
 **Shortcut output.** In **Find Health Samples**, look back at least 48 hours so
 the query includes yesterday evening. For each result, create a Dictionary with
