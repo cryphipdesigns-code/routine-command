@@ -151,6 +151,27 @@ confirmed occurrence times continue to count toward adherence.
 
 ## Apple Health import
 
+### Automatic sync (optional, free)
+
+Install [PulsHealth](https://apps.apple.com/us/app/pulshealth/id6757657354) on
+your iPhone, without buying Pro or signing up for their cloud. In Routine
+Command, sign in and open **Settings → Apple Health → Automatic sync**. Create
+and open the pairing link on your iPhone. In PulsHealth under **Raw Samples →
+Edit**, allow and select Sleep Stages, Dietary Energy, Active Energy, Resting
+Energy and Workouts. Tap **Apply & Start Sync**. Routine Command checks for new
+readings on open and while visible;
+the Apple Health button on Today can also check immediately. iOS decides when
+background uploads run, so they may not be immediate. The free plan backfills
+up to 30 days and supports these five types.
+
+The sync bridge accepts only these five kinds of samples. It does not keep GPS
+routes, app profiles, or extra sample metadata. Recent readings are private to
+the signed-in Routine Command account; old readings are removed on subsequent
+uploads. Disconnecting revokes the pairing link and deletes all of its server
+readings. This does not touch Apple Health or anything imported locally via ZIP.
+
+### No account or companion app: ZIP import
+
 In Health on iPhone, open your profile, tap **Export All Health Data**, and save
 the ZIP to Files. In Routine Command, open **Settings → Apple Health → Import
 Apple Health export** and pick the ZIP as-is. No Shortcut or subscription is
@@ -179,8 +200,8 @@ sessions ending that day. Scheduled yes/no Exercise check-ins are credited when 
 workout starting that date is imported. Manual inputs and day exceptions take
 precedence, and a missing reading cannot confirm an Avoid or mark exercise done.
 
-Health data is stored locally in this browser, outside Supabase and the habit
-backup. Use **Export health backup** for a full JSON copy, **Export a date range**
+Imported files are stored locally in this browser, outside Supabase and the
+habit backup. Use **Export health backup** for a local JSON copy, **Export a date range**
 for selective JSON or CSV, and **Import Shortcut JSON or restore backup** to
 merge JSON samples into another browser.
 Repeat imports skip known sample IDs or matching record details. A sample with

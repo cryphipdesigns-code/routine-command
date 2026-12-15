@@ -1,10 +1,10 @@
 import type { AppState, Comparator, CurveParameters, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
-import { CloudSyncController, type CloudSyncSnapshot } from "./data/cloud-sync";
+import { CloudSyncController, type CloudSyncSnapshot, type HealthConnection } from "./data/cloud-sync";
 import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSamples } from "./data/health-repository";
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
-import { metric, parseAppleHealthExport, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { combineHealthReadings, metric, parseAppleHealthExport, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay, type HealthSample } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
@@ -20,7 +20,7 @@ import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
-import { renderHealthDay, renderHealthSettings, renderHealthStatus, renderPhysiology } from "./views/health";
+import { renderHealthConnection, renderHealthDay, renderHealthSettings, renderHealthStatus, renderPhysiology } from "./views/health";
 import { dashboardTimeline, localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
@@ -113,6 +113,14 @@ export class TrackerApp {
   private healthClipboardRequest = 0;
   private healthDays = new Map<string, HealthDay>();
   private healthShortcutEnabled = false;
+  private healthCloudUser: string | null = null;
+  private healthConnection: HealthConnection | null = null;
+  private healthPairLink: string | null = null;
+  private healthPairMessage = "";
+  private healthPairBusy = false;
+  private healthCloudCache: { key: string; samples: HealthSample[] } | null = null;
+  private healthCloudChecked = 0;
+  private healthCloudPending: Promise<boolean> | null = null;
   private preview = false;
   private fullDay = false;
   private occurrenceId: string | null = null;
@@ -197,7 +205,11 @@ export class TrackerApp {
     void this.updateAppBadge();
     void this.updatePushDeviceStatus();
     this.refreshCalendar();
-    window.setInterval(() => { if (document.visibilityState === "visible") this.updateOperatingClock(); }, 30_000);
+    window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      this.updateOperatingClock();
+      if (this.healthConnection) void this.checkHealthConnection();
+    }, 30_000);
   }
 
   private render(): void {
@@ -262,6 +274,7 @@ export class TrackerApp {
 
   private refreshCalendar(): void {
     this.store.refreshCalendarDay();
+    void this.checkHealthConnection();
     this.updateOperatingClock();
     void this.updateAppBadge();
     if (this.calendarTimer !== null) window.clearTimeout(this.calendarTimer);
@@ -307,11 +320,22 @@ export class TrackerApp {
         this.root.querySelector<HTMLButtonElement>('[data-action="toggle-chart-window"]')?.focus({ preventScroll: true });
         break;
       case "health-header":
-        if (this.useHealthShortcut()) this.syncHealthShortcut();
+        if (this.healthConnection) {
+          void this.checkHealthConnection(true).then(available => {
+            if (!available) this.toast("Could not check Apple Health. Try again when online.");
+            else this.toast(this.healthConnection?.lastReceived ? "Apple Health checked" : "Waiting for data from PulsHealth");
+          });
+        } else if (this.useHealthShortcut()) this.syncHealthShortcut();
         else {
           this.store.setActiveView("settings");
           this.root.querySelector("#apple-health-settings")?.scrollIntoView({ block: "start" });
         }
+        break;
+      case "pair-health":
+        void this.changeHealthPairing("pair");
+        break;
+      case "disconnect-health":
+        if (window.confirm("Disconnect PulsHealth and delete its synced data from your Routine Command account? On-device file imports will remain.")) void this.changeHealthPairing("disconnect");
         break;
       case "toggle-health-shortcut":
         try {
@@ -1146,7 +1170,20 @@ export class TrackerApp {
       last = reviewMode === "week" ? endOfWeek(reviewAnchor, weekStartsOn) : endOfMonth(reviewAnchor);
     }
     try {
-      const { lastImport, lastSource, samples } = await loadHealthDay(first, last);
+      const { lastImport, lastSource, samples: local } = await loadHealthDay(first, last);
+      let samples = local;
+      const received = this.healthConnection?.lastReceived;
+      if (received && first && last) {
+        const key = JSON.stringify([this.healthCloudUser, received, first, last]);
+        try {
+          if (this.healthCloudCache?.key !== key) {
+            const cloud = await this.cloudSync.healthReadings(first, last, received);
+            if (context !== this.renderedContext || request !== this.healthPanelRequest) return;
+            this.healthCloudCache = { key, samples: cloud };
+          }
+          samples = combineHealthReadings(local, this.healthCloudCache.samples);
+        } catch { /* Local imports remain usable if sync is offline. */ }
+      }
       if (context !== this.renderedContext || request !== this.healthPanelRequest) return;
       if (date) {
         const now = Date.now();
@@ -1156,6 +1193,7 @@ export class TrackerApp {
       } else if (panel) {
         const draft = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea")?.value ?? "";
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
+        this.updateHealthPairing();
         const input = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea");
         if (input) {
           input.value = draft;
@@ -1195,13 +1233,96 @@ export class TrackerApp {
     return this.healthShortcutEnabled && (!this.healthLastImport || this.healthLastSource === "shortcut");
   }
 
+  private updateHealthPairing(): void {
+    const slot = this.root.querySelector<HTMLElement>("[data-health-connection-slot]");
+    if (!slot) return;
+    const wasOpen = slot.querySelector<HTMLDetailsElement>("details")?.open;
+    slot.innerHTML = renderHealthConnection({ signedIn: Boolean(this.healthCloudUser), paired: Boolean(this.healthConnection),
+      received: this.healthConnection?.lastReceived ?? null, link: this.healthPairLink, message: this.healthPairMessage, busy: this.healthPairBusy });
+    if (wasOpen) slot.querySelector("details")!.open = true;
+  }
+
+  private checkHealthConnection(force = false): Promise<boolean> {
+    const user = this.cloudSync.signedInUser;
+    const changedUser = user !== this.healthCloudUser;
+    if (changedUser) {
+      this.healthCloudUser = user;
+      this.healthConnection = null;
+      this.healthPairLink = null;
+      this.healthPairMessage = "";
+      this.healthCloudCache = null;
+      this.healthCloudChecked = 0;
+      this.healthCloudPending = null;
+      this.healthDays.clear();
+      if (this.store.snapshot.activeView === "today") {
+        const date = this.store.snapshot.selectedDate;
+        const now = Date.now();
+        const panel = this.root.querySelector<HTMLElement>("[data-health-panel]");
+        const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
+        if (panel) panel.innerHTML = renderHealthDay([], date, now, this.fullDay);
+        if (physiology) physiology.innerHTML = renderPhysiology([], date, now);
+      }
+      this.updateHealthPairing();
+      this.render();
+      void this.refreshHealthPanel();
+    }
+    if (!user || !navigator.onLine) return Promise.resolve(false);
+    if (this.healthCloudPending) return this.healthCloudPending;
+    if (!force && Date.now() - this.healthCloudChecked < 20_000) return Promise.resolve(true);
+    this.healthCloudPending = (async () => {
+      try {
+        const state = await this.cloudSync.healthConnection();
+        if (user !== this.healthCloudUser) return false;
+        const changed = Boolean(state) !== Boolean(this.healthConnection) || state?.lastReceived !== this.healthConnection?.lastReceived;
+        this.healthConnection = state;
+        this.healthCloudChecked = Date.now();
+        this.updateHealthPairing();
+        this.updateHealthStatus();
+        if (changed || force) {
+          this.healthCloudCache = null;
+          this.healthDays.clear();
+          await this.refreshHealthPanel();
+          // A disconnected account can have no file samples to trigger a render.
+          this.render();
+        }
+        return true;
+      } catch { return false; }
+      finally { if (user === this.healthCloudUser) this.healthCloudPending = null; }
+    })();
+    return this.healthCloudPending;
+  }
+
+  private async changeHealthPairing(action: "pair" | "disconnect"): Promise<void> {
+    if (this.healthPairBusy) return;
+    const user = this.healthCloudUser;
+    this.healthPairBusy = true;
+    this.healthPairMessage = "";
+    this.updateHealthPairing();
+    try {
+      const link = await this.cloudSync.changeHealthConnection(action);
+      if (user !== this.healthCloudUser) return;
+      if (action === "pair" && !link) throw new Error("Could not create a pairing link.");
+      this.healthPairLink = link;
+      this.healthPairMessage = link ? "Open the link on your iPhone to finish pairing. Keep it private." : "Automatic sync disconnected and server readings deleted.";
+      if (this.healthCloudPending) await this.healthCloudPending;
+      await this.checkHealthConnection(true);
+    } catch (error) {
+      if (user === this.healthCloudUser) this.healthPairMessage = error instanceof Error ? error.message : "Could not update Apple Health sync.";
+    } finally {
+      this.healthPairBusy = false;
+      this.updateHealthPairing();
+    }
+  }
+
   private updateHealthStatus(): void {
     const label = this.root.querySelector<HTMLElement>("[data-health-status]");
-    if (label) label.textContent = this.healthBusy ? "Updating Apple Health…" : renderHealthStatus(this.healthLastImport, this.healthLastSource, this.healthShortcutEnabled);
+    if (label) label.textContent = this.healthBusy ? "Updating Apple Health…" : this.healthConnection
+      ? this.healthConnection.lastReceived ? renderHealthStatus(this.healthConnection.lastReceived, "shortcut") : "Waiting for Apple Health"
+      : renderHealthStatus(this.healthLastImport, this.healthLastSource, this.healthShortcutEnabled);
     const button = this.root.querySelector<HTMLButtonElement>("[data-health-header]");
     if (button) {
       button.disabled = this.healthBusy;
-      button.setAttribute("aria-label", this.useHealthShortcut() ? "Sync Apple Health" : this.healthLastImport ? "Manage Apple Health" : "Connect Apple Health");
+      button.setAttribute("aria-label", this.healthConnection ? "Refresh Apple Health" : this.useHealthShortcut() ? "Sync Apple Health" : this.healthLastImport ? "Manage Apple Health" : "Connect Apple Health");
     }
     const result = this.root.querySelector<HTMLElement>("[data-health-sync-result]");
     if (result) {
@@ -1438,6 +1559,7 @@ export class TrackerApp {
   }
 
   private updateCloudSync(snapshot: CloudSyncSnapshot): void {
+    void this.checkHealthConnection();
     const sidebarStatus = this.root.querySelector<HTMLElement>("[data-sync-status]");
     if (sidebarStatus) sidebarStatus.innerHTML = renderSyncStatus(snapshot);
     const syncCard = this.root.querySelector<HTMLElement>("[data-cloud-sync-card]");

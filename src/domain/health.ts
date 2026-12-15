@@ -1,5 +1,6 @@
 import { SaxesParser } from "saxes";
 import { dayTimeline, hour, minute } from "./operating";
+import { toDateKey } from "./dates";
 
 const quantity = "HKQuantityTypeIdentifier";
 export const metric = {
@@ -272,6 +273,15 @@ export const sampleEnd = (sample: HealthSample) => sample.end ?? healthTime(samp
 export const sampleSource = (sample: HealthSample) => sample.attributes.sourceName ?? "Unknown source";
 export const sourceKey = (sample: HealthSample) => sampleSource(sample) + "\u0000" +
   (sample.attributes.device ?? "").replace(/<HKDevice: 0x[\da-f]+>/i, "<HKDevice>");
+
+// The export XML often omits UUIDs and has only second precision. Do not add
+// the same readings from both routes: prefer sync per recorded day/type.
+export function combineHealthReadings(local: HealthSample[], synced: HealthSample[]): HealthSample[] {
+  if (!synced.length) return local;
+  const key = (sample: HealthSample) => `${sample.attributes.type}:${toDateKey(new Date(sample.start))}`;
+  const covered = new Set(synced.map(key));
+  return [...local.filter(sample => !covered.has(key(sample))), ...synced];
+}
 
 export function sourceRevision(sample: HealthSample): number {
   const date = healthTime(sample.attributes.modifiedDate ?? "");

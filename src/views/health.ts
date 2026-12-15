@@ -12,6 +12,22 @@ const format = (value: number | null | undefined, unit: string) => value == null
 
 export const appleHealthShortcut = "shortcuts://run-shortcut?name=Routine%20Command%20Health";
 
+export function renderHealthConnection(state: { signedIn: boolean; paired: boolean; received: string | null; link: string | null; message: string; busy: boolean }) {
+  const date = state.received && Number.isFinite(Date.parse(state.received)) ? new Date(state.received) : null;
+  const button = state.paired ? "Get a new pairing link" : "Create pairing link";
+  return `<details data-health-connection ${state.paired || state.link || state.message ? "open" : ""}>
+    <summary>Automatic sync · free with PulsHealth</summary>
+    <p class="settings-note">Install <a href="https://apps.apple.com/us/app/pulshealth/id6757657354" target="_blank" rel="noopener noreferrer">PulsHealth</a> on your iPhone and pair from here. In PulsHealth, under <strong>Raw Samples → Edit</strong>, select <strong>Sleep Stages, Dietary Energy, Active Energy, Resting Energy, and Workouts</strong>. Tap <strong>Apply &amp; Start Sync</strong>. No PulsHealth account or subscription needed.</p>
+    <p class="settings-note">Pairing sends those readings to your private Routine Command account. Only recent readings are used. Disconnect to remove the server copy; ZIP imports stay on your device.</p>
+    ${state.signedIn ? `<div class="button-stack">
+      ${state.link ? `<a class="primary-button" href="${escapeHtml(state.link)}">Open pairing in PulsHealth</a>` : `<button class="secondary-button" data-action="pair-health" ${state.busy ? "disabled" : ""}>${button}</button>`}
+      ${state.paired ? `<button class="secondary-button" data-action="disconnect-health" ${state.busy ? "disabled" : ""}>Disconnect automatic sync</button>` : ""}
+    </div>` : `<p class="settings-note">Sign in under Device Sync on this page, then come back here to pair.</p>`}
+    ${state.paired ? `<p class="settings-note">${date ? `Last received ${escapeHtml(nowFormat.format(date))}` : "Waiting for the first sync. Keep PulsHealth open and the iPhone unlocked until readings arrive."}</p>` : ""}
+    ${state.message ? `<p class="settings-note" aria-live="polite">${escapeHtml(state.message)}</p>` : ""}
+  </details>`;
+}
+
 export function renderHealthStatus(lastImport: string | null, source = "file", enabled = false) {
   if (!lastImport) return enabled ? "Sync Apple Health" : "Connect Apple Health";
   const timestamp = new Date(lastImport);
@@ -31,6 +47,7 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
   const disabled = busy ? "disabled" : "";
   return `
     <div class="section-heading"><h2>Apple Health</h2></div>
+    <div data-health-connection-slot></div>
     <p class="settings-note">On iPhone, open <strong>Health → profile → Export All Health Data</strong> and save the ZIP to Files. Select it here as-is. Nothing is uploaded.</p>
     <div class="button-stack">
       <button class="primary-button wide" data-action="import-health" ${disabled}>${icon("upload", 18)} Import Apple Health export</button>

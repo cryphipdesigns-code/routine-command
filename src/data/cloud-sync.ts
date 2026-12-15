@@ -3,6 +3,8 @@ import type { TrackerStore } from "../state/store";
 import type { AppState } from "../types";
 import { CookieAuthStorage } from "./cookie-auth-storage";
 import { appDirectoryUrl } from "./app-location";
+import { makeHealthSample, type HealthSample } from "../domain/health";
+import { dayTimeline, hour } from "../domain/operating";
 
 export type SyncPhase =
   | "unconfigured"
@@ -18,6 +20,8 @@ export interface CloudSyncSnapshot {
   message: string;
   lastSyncedAt: string | null;
 }
+
+export interface HealthConnection { lastReceived: string | null }
 
 type SyncListener = (snapshot: CloudSyncSnapshot) => void;
 
@@ -189,6 +193,44 @@ export class CloudSyncController {
       throw new Error("Push service is unavailable. Check your connection and try again.");
     }
     return data as T;
+  }
+
+  get signedInUser(): string | null { return this.session?.user.id ?? null; }
+
+  async healthConnection(): Promise<HealthConnection | null> {
+    const user = this.signedInUser;
+    if (!this.client || !user) return null;
+    const { data, error } = await this.client.from("routine_health_connections").select("last_received").eq("user_id", user).maybeSingle();
+    if (error) throw error;
+    return data ? { lastReceived: data.last_received } : null;
+  }
+
+  async healthReadings(from: string, through: string, importedAt: string): Promise<HealthSample[]> {
+    const user = this.signedInUser;
+    if (!this.client || !user) return [];
+    const first = new Date(dayTimeline(from).start - 48 * hour).toISOString();
+    const last = new Date(dayTimeline(through).end).toISOString();
+    const samples: HealthSample[] = [];
+    for (let cursor = 0; cursor < 30_000; cursor += 1000) {
+      if (user !== this.signedInUser) return [];
+      const { data, error } = await this.client.from("routine_health_samples").select("reading")
+        .eq("user_id", user).eq("deleted", false).gte("starts_at", first).lt("starts_at", last)
+        .order("starts_at").order("sample_id").range(cursor, cursor + 999);
+      if (error) throw error;
+      for (const row of data) {
+        const sample = makeHealthSample(row.reading, [], importedAt);
+        if (sample) samples.push(sample);
+      }
+      if (data.length < 1000) return samples;
+    }
+    throw new Error("Too many readings for this date range.");
+  }
+
+  async changeHealthConnection(action: "pair" | "disconnect"): Promise<string | null> {
+    if (!this.client || !this.session) throw new Error("Sign in to Routine Command first.");
+    const { data, error } = await this.client.functions.invoke("routine-command-health", { body: { action } });
+    if (error) throw new Error("Could not change Apple Health sync. Try again in a moment.");
+    return action === "pair" && typeof data?.link === "string" && data.link.startsWith("puls://pair?") ? data.link : null;
   }
 
   async dispatchAccountability(): Promise<void> {
