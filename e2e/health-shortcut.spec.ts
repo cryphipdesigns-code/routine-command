@@ -104,7 +104,6 @@ test("imports a dated calorie total, updates it without double counting, and off
   await expect(status).toContainText("switch back here and tap Sync Apple Health");
   await health.getByRole("button", { name: "Sync Apple Health" }).click();
   await expect(status).toContainText("Clipboard access was blocked");
-  await health.getByText("Paste Shortcut result", { exact: true }).click();
   await health.getByRole("textbox", { name: "Paste the result copied by Shortcuts" }).fill("RC Calories|2026-12-15|1,450 kcal");
   await health.getByRole("button", { name: "Import pasted result" }).click();
   await expect(status).toHaveText("Synced 1,450 kcal consumed for today.");
@@ -120,4 +119,26 @@ test("imports a dated calorie total, updates it without double counting, and off
   await page.getByRole("button", { name: "Next day", exact: true }).click();
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
   await expect(intake).toHaveValue("");
+});
+
+test("accepts a plain calorie result while the iPhone clipboard prompt is still pending", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-15T17:30:00Z"));
+  await page.addInitScript(() => {
+    localStorage.setItem("routine-command-health-shortcut-v1", "enabled");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => new Promise(resolve => {
+      window.addEventListener("late-clipboard-reply", () => resolve("RC Calories|2026-12-15|999"), { once: true });
+    }) } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sync Apple Health" }).click();
+  const input = page.getByRole("textbox", { name: "Paste the result copied by Shortcuts" });
+  await expect(input).toBeVisible();
+  await input.fill("Total Calories: 1,450 kcal");
+  await page.getByRole("button", { name: "Import pasted result" }).click();
+  const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
+  await expect(intake).toHaveValue("1450");
+  await expect(page.getByText("Synced 1,450 kcal consumed for today.")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("late-clipboard-reply")));
+  await page.reload();
+  await expect(intake).toHaveValue("1450");
 });

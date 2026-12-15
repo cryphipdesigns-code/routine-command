@@ -4,7 +4,7 @@ import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSampl
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
 import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
-import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, summarizeHealthDay, type HealthDay } from "./domain/health";
+import { metric, parseAppleHealth, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalorieTotal, summarizeHealthDay, type HealthDay } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
 import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
@@ -107,6 +107,9 @@ export class TrackerApp {
   private healthPanelRequest = 0;
   private healthLastImport: string | null = null;
   private healthLastSource: "file" | "shortcut" = "file";
+  private healthShowPaste = false;
+  private healthShowResult = false;
+  private healthClipboardRequest = 0;
   private healthDays = new Map<string, HealthDay>();
   private healthShortcutEnabled = false;
   private preview = false;
@@ -159,6 +162,8 @@ export class TrackerApp {
       if (event.target instanceof HTMLInputElement && event.target.type === "time") {
         this.saveTimeInput(event.target);
         queueMicrotask(() => this.flushDeferredRender());
+      } else if (event.target instanceof HTMLTextAreaElement && event.target.closest("[data-health-shortcut-paste]")) {
+        queueMicrotask(() => this.flushDeferredRender());
       }
     });
     this.root.addEventListener("change", (event) => this.handleChange(event));
@@ -193,7 +198,7 @@ export class TrackerApp {
   private render(): void {
     // Native mobile time pickers emit changes for individual wheel/segment edits.
     // Keep the actual input connected until editing finishes, even during sync.
-    if (this.editingTime() || this.pointerInProgress) {
+    if (this.editingHealthPasteOrTime() || this.pointerInProgress) {
       this.renderPending = true;
       return;
     }
@@ -213,12 +218,14 @@ export class TrackerApp {
       : [];
     const healthPanel = sameContext && this.root.querySelector<HTMLElement>("[data-health-panel]");
     const physiology = sameContext && this.root.querySelector<HTMLElement>("[data-physiology-panel]");
+    const healthHelp = sameContext && this.root.querySelector<HTMLElement>("[data-health-sync-result]");
     this.root.innerHTML = renderShell(this.stateWithHealth(), this.cloudSync.snapshot, this.preview, this.fullDay, this.healthDays.get(state.selectedDate), state);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
     else if (!sameContext) void this.refreshHealthPanel();
     if (physiology) this.root.querySelector("[data-physiology-panel]")?.replaceWith(physiology);
+    if (healthHelp) this.root.querySelector("[data-health-sync-result]")?.replaceWith(healthHelp);
     this.updateHealthStatus();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
@@ -234,9 +241,10 @@ export class TrackerApp {
     if (this.occurrenceId !== null) this.showOccurrence();
   }
 
-  private editingTime(): boolean {
+  private editingHealthPasteOrTime(): boolean {
     const active = document.activeElement;
-    return active instanceof HTMLInputElement && active.type === "time" && this.root.contains(active);
+    return this.root.contains(active) && (active instanceof HTMLInputElement && active.type === "time" ||
+      active instanceof HTMLTextAreaElement && !!active.closest("[data-health-shortcut-paste]"));
   }
 
   private flushDeferredRender(afterClick = false): void {
@@ -265,6 +273,9 @@ export class TrackerApp {
       this.exceptionContext = null;
       this.occurrenceId = null;
       this.preview = false;
+      this.healthShowPaste = false;
+      this.healthShowResult = false;
+      ++this.healthClipboardRequest;
       if (viewButton.dataset.view === "today") this.store.openToday();
       else {
         this.store.refreshCalendarDay();
@@ -317,7 +328,7 @@ export class TrackerApp {
           event.preventDefault();
           break;
         }
-        this.healthMessage = "When Shortcuts finishes, switch back here and tap Sync Apple Health.";
+        this.healthMessage = "When Shortcuts finishes, switch back here and tap Sync Apple Health or paste the copied result below.";
         const message = this.root.querySelector(".health-message");
         if (message) message.textContent = this.healthMessage;
         break;
@@ -808,10 +819,10 @@ export class TrackerApp {
 
   private handleSubmit(event: SubmitEvent): void {
     const form = event.target as HTMLFormElement;
-    if (form.id === "healthShortcutPasteForm") {
+    if (form.matches("[data-health-shortcut-paste]")) {
       event.preventDefault();
       const transfer = String(new FormData(form).get("transfer") ?? "");
-      if (this.healthShortcutEnabled) void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer));
+      if (this.healthShortcutEnabled) void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer, true));
       return;
     }
     if (form.matches("#exceptionForm")) {
@@ -1138,7 +1149,10 @@ export class TrackerApp {
         const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
         if (physiology) physiology.innerHTML = renderPhysiology(samples, date, now);
       } else if (panel) {
+        const draft = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea")?.value ?? "";
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
+        const input = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea");
+        if (input) input.value = draft;
       }
       if (first && last) {
         const dates = dateRange(first, last);
@@ -1176,6 +1190,15 @@ export class TrackerApp {
     if (button) {
       button.disabled = this.healthBusy;
       button.setAttribute("aria-label", this.healthShortcutEnabled ? "Sync Apple Health" : "Connect Apple Health");
+    }
+    const result = this.root.querySelector<HTMLElement>("[data-health-sync-result]");
+    if (result) {
+      const help = result.querySelector<HTMLElement>("[data-health-sync-help]");
+      if (help) help.hidden = !this.healthShowPaste;
+      const status = result.querySelector<HTMLElement>("[role=status]");
+      if (status) status.textContent = this.healthShowResult ? this.healthMessage : "";
+      const submit = help?.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (submit) submit.disabled = this.healthBusy;
     }
   }
 
@@ -1229,25 +1252,53 @@ export class TrackerApp {
       this.healthBusy = false;
       this.updateHealthStatus();
       await this.refreshHealthPanel();
-      if (this.store.snapshot.activeView === "today") this.toast(this.healthMessage);
+      if (this.store.snapshot.activeView === "today" && !this.healthShowResult) this.toast(this.healthMessage);
     }
   }
 
   private syncHealthShortcut(): void {
     if (!this.healthShortcutEnabled) return;
-    void this.runHealthAction("Reading from this iPhone’s clipboard…", async () => {
-      let transfer: string;
-      try {
-        // Safari may display its native Paste control for a Shortcut's clipboard.
-        transfer = await navigator.clipboard.readText();
-      } catch {
-        return "Clipboard access was blocked. Try Sync again and choose Paste, or use Paste Shortcut result in Settings → Apple Health.";
-      }
-      return this.importHealthShortcutTransfer(transfer);
-    });
+    this.healthShowPaste = true;
+    this.healthShowResult = true;
+    this.healthMessage = "Paste the Shortcut result here if the clipboard prompt doesn’t appear.";
+    this.updateHealthStatus();
+    const status = this.root.querySelector(".health-settings .health-message");
+    if (status) status.textContent = this.healthMessage;
+    // Safari can leave readText pending while waiting for its native Paste UI.
+    // Keep the native text field and its submit button usable during that wait.
+    void this.readHealthClipboard();
   }
 
-  private async importHealthShortcutTransfer(input: string): Promise<string> {
+  private async readHealthClipboard(): Promise<void> {
+    if (this.healthBusy) return;
+    const request = ++this.healthClipboardRequest;
+    let transfer: string;
+    try {
+      transfer = await navigator.clipboard.readText();
+    } catch {
+      if (request !== this.healthClipboardRequest || this.healthBusy) return;
+      this.healthMessage = "Clipboard access was blocked. Paste the copied result into the box and tap Import pasted result.";
+      const status = this.root.querySelector(".health-settings .health-message");
+      if (status) status.textContent = this.healthMessage;
+      this.updateHealthStatus();
+      return;
+    }
+    if (request !== this.healthClipboardRequest || this.healthBusy || !this.healthShortcutEnabled) return;
+    if (plainShortcutCalorieTotal(transfer) !== null) {
+      const form = this.root.querySelector<HTMLFormElement>("[data-health-shortcut-paste]");
+      const input = form?.querySelector<HTMLTextAreaElement>("textarea");
+      if (input && !input.value) input.value = transfer;
+      this.healthMessage = "Calorie total copied. Tap Import pasted result to save it for today.";
+      const status = this.root.querySelector(".health-settings .health-message");
+      if (status) status.textContent = this.healthMessage;
+      this.updateHealthStatus();
+      return;
+    }
+    void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer));
+  }
+
+  private async importHealthShortcutTransfer(input: string, explicitPaste = false): Promise<string> {
+    ++this.healthClipboardRequest;
     const transfer = input.trim();
     if (!transfer) return "There’s no copied result. Add Copy to Clipboard after the Shortcut builds its result, run it again, then tap Sync.";
     if (transfer.length > healthShortcutLimit) return "Use a shorter time window in your Shortcut and sync again.";
@@ -1255,18 +1306,18 @@ export class TrackerApp {
     let calorieTotal;
     let samples;
     try {
-      calorieTotal = parseShortcutCalorieTotal(transfer, now);
+      calorieTotal = parseShortcutCalorieTotal(transfer, now, explicitPaste ? todayKey() : undefined);
       samples = calorieTotal ? [calorieTotal] : parseHealthJson(transfer, now, true);
     } catch (error) {
       if (error instanceof Error && /^(Check reading |Use RC Calories\|)/.test(error.message)) return error.message;
-      if (/^[\d,.]+(?:\s*(?:kcal|calories))?$/i.test(transfer)) {
-        return "Your Shortcut copied a number. Add the dated RC Calories line shown under Copy your calorie total in Settings → Apple Health.";
-      }
       return "The clipboard doesn’t contain a Routine Command Health transfer.";
     }
     if (!samples.length) return "The Shortcut found no health readings in its time window.";
     const { added, revised } = await saveHealthSamples(samples, now, "shortcut");
     this.healthDays.clear();
+    this.healthShowPaste = false;
+    const paste = this.root.querySelector<HTMLFormElement>("[data-health-shortcut-paste]");
+    paste?.reset();
     if (calorieTotal) {
       const date = calorieTotal.attributes.shortcutCalorieDate!;
       const day = date === todayKey() ? "today" : formatShortDate(date);

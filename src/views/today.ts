@@ -9,7 +9,7 @@ import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
 import { dashboardPreview } from "../data/dashboard-preview";
-import { renderHealthDay, renderPhysiology } from "./health";
+import { renderHealthDay, renderPhysiology, renderShortcutPasteForm } from "./health";
 import { dashboardTimeline, renderOccurrences, renderOperatingHero } from "./operating";
 
 export function renderToday(state: AppState, preview = false, fullDay = false, health?: HealthDay, manual = state): string {
@@ -53,6 +53,10 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
         <h1>${isToday(state.selectedDate) ? "Today" : escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(parseDateKey(state.selectedDate)))}</h1>
         ${preview ? '<span class="command-status">Simulated data</span>' : `<button class="command-status" data-action="health-header" data-health-header>${icon("refreshCw", 16)}<span data-health-status>Connect Apple Health</span></button>`}
       </header>
+      ${preview ? "" : `<div data-health-sync-result>
+        <p class="health-message" role="status"></p>
+        <div data-health-sync-help hidden>${renderShortcutPasteForm()}</div>
+      </div>`}
       <div class="command-shortcuts">
         <div class="command-date-controls" aria-label="Choose date">
           <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft", 15)}</button>

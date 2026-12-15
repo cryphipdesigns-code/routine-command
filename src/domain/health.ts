@@ -178,12 +178,20 @@ export function parseHealthJson(text: string, importedAt: string, shortcutOnly =
   });
 }
 
-export function parseShortcutCalorieTotal(text: string, importedAt: string): HealthSample | null {
-  if (!text.startsWith("RC Calories|")) return null;
-  const match = /^RC Calories\|([0-9]{4}-[0-9]{2}-[0-9]{2})\|[ \t]*([0-9]+(?:\.[0-9]+)?|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)(?:[ \t]*(?:kcal|calories))?$/i.exec(text);
+export function plainShortcutCalorieTotal(text: string): string | null {
+  const match = /^(?:(?:today[’']?s\s+)?(?:total\s+)?calories(?:\s+consumed)?\s*[:=]\s*)?(\d+(?:\.\d+)?|\d{1,3}(?:[,\u00a0\u202f ]\d{3})+(?:\.\d+)?)(?:[ \t]*(?:kcal|calories|cal))?$/i.exec(text.trim());
+  const value = match?.[1]?.replace(/[,\s]/g, "");
+  return value && number(value) !== null ? value : null;
+}
+
+export function parseShortcutCalorieTotal(text: string, importedAt: string, dateForPlainTotal?: string): HealthSample | null {
+  const parts = /^RC Calories\|([^|]+)\|(.*)$/i.exec(text);
+  if (!parts && !dateForPlainTotal && !/^RC Calories\|/i.test(text)) return null;
+  const date = parts?.[1] ?? dateForPlainTotal;
+  const value = plainShortcutCalorieTotal(parts?.[2] ?? text);
   const invalid = () => new Error("Use RC Calories|YYYY-MM-DD|total in the Shortcut’s Text action. Copy a single total in kcal.");
-  if (!match?.[1] || !match[2]) throw invalid();
-  const date = match[1];
+  if (!value && !/^RC Calories\|/i.test(text)) return null;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !value) throw invalid();
   const day = new Date(`${date}T00:00:00Z`);
   if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) throw invalid();
   const { start, end } = dayTimeline(date);
@@ -194,7 +202,7 @@ export function parseShortcutCalorieTotal(text: string, importedAt: string): Hea
     sourceName: "iPhone Shortcut",
     startDate: new Date(start).toISOString(),
     endDate: new Date(Math.min(end - 1, asOf)).toISOString(),
-    value: match[2].replaceAll(",", ""),
+    value,
     unit: "kcal",
     uuid: `routine-command-shortcut-calories:${date}`,
     modifiedDate: importedAt,

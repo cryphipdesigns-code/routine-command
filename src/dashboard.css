@@ -196,6 +196,8 @@
 .health-shortcut-steps { padding-left: 20px; color: var(--muted); font-size: .8rem; line-height: 1.55; }
 .health-shortcut-steps li + li { margin-top: 8px; }
 .health-shortcut-steps a { color: #116841; }
+.health-shortcut-paste { margin-block: 10px; }
+.health-shortcut-paste textarea { width: 100%; min-width: 0; font-size: 16px; }
 
 @media (min-width: 761px) {
   .command-sheet .day-chart { max-height: 220px; }
