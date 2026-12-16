@@ -20,7 +20,7 @@ import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
-import { renderHealthConnection, renderHealthDay, renderHealthSettings, renderHealthStatus, renderPhysiology } from "./views/health";
+import { renderHealthConnection, renderHealthDay, renderHealthSettings, renderHealthStatus } from "./views/health";
 import { dashboardTimeline, localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
@@ -234,14 +234,12 @@ export class TrackerApp {
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
     const healthPanel = sameContext && this.root.querySelector<HTMLElement>("[data-health-panel]");
-    const physiology = sameContext && this.root.querySelector<HTMLElement>("[data-physiology-panel]");
     const healthHelp = sameContext && this.root.querySelector<HTMLElement>("[data-health-sync-result]");
     this.root.innerHTML = renderShell(this.stateWithHealth(), this.cloudSync.snapshot, this.preview, this.fullDay, this.healthDays.get(state.selectedDate), state);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
     else if (!sameContext) void this.refreshHealthPanel();
-    if (physiology) this.root.querySelector("[data-physiology-panel]")?.replaceWith(physiology);
     if (healthHelp) this.root.querySelector("[data-health-sync-result]")?.replaceWith(healthHelp);
     this.updateHealthStatus();
     this.syncDayReceipt();
@@ -1187,9 +1185,11 @@ export class TrackerApp {
       if (context !== this.renderedContext || request !== this.healthPanelRequest) return;
       if (date) {
         const now = Date.now();
-        if (panel) panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay);
-        const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
-        if (physiology) physiology.innerHTML = renderPhysiology(samples, date, now);
+        if (panel) {
+          const open = new Set(Array.from(panel.querySelectorAll<HTMLDetailsElement>("details[open][data-health-section]"), detail => detail.dataset.healthSection));
+          panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay, false, Boolean(this.healthConnection));
+          panel.querySelectorAll<HTMLDetailsElement>("details[data-health-section]").forEach(detail => { detail.open = open.has(detail.dataset.healthSection); });
+        }
       } else if (panel) {
         const draft = panel.querySelector<HTMLTextAreaElement>("[data-health-shortcut-paste] textarea")?.value ?? "";
         panel.innerHTML = renderHealthSettings(lastImport, this.healthBusy, this.healthMessage, this.healthShortcutEnabled);
@@ -1258,9 +1258,7 @@ export class TrackerApp {
         const date = this.store.snapshot.selectedDate;
         const now = Date.now();
         const panel = this.root.querySelector<HTMLElement>("[data-health-panel]");
-        const physiology = this.root.querySelector<HTMLElement>("[data-physiology-panel]");
         if (panel) panel.innerHTML = renderHealthDay([], date, now, this.fullDay);
-        if (physiology) physiology.innerHTML = renderPhysiology([], date, now);
       }
       this.updateHealthPairing();
       this.render();

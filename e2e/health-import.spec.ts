@@ -53,6 +53,7 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
     `<Workout workoutActivityType="HKWorkoutActivityTypeRunning" sourceName="Watch" startDate="${at("07:15")}" endDate="${at("07:50")}" duration="35" durationUnit="min">
       <WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" startDate="${at("07:15")}" endDate="${at("07:50")}" sum="300" unit="kcal"/>
     </Workout>`,
+    `<Workout workoutActivityType="HKWorkoutActivityTypeWalking" sourceName="Watch" startDate="${at("10:00", "12")}" endDate="${at("10:25", "12")}" duration="25" durationUnit="min" totalEnergyBurned="115" totalEnergyBurnedUnit="kcal"/>`,
   ];
   const xml = appleExport(records.join(""));
   const zip = { name: "export.zip", mimeType: "application/zip", buffer: await healthZip(xml) };
@@ -70,9 +71,9 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
   const chooser = page.waitForEvent("filechooser");
   await health.getByRole("button", { name: "Import Apple Health export" }).click();
   await (await chooser).setFiles(zip);
-  await expect(status).toHaveText("Added 9 samples. 0 already stored.");
+  await expect(status).toHaveText("Added 10 samples. 0 already stored.");
   await picker.setInputFiles(zip);
-  await expect(status).toHaveText("Added 0 samples. 9 already stored.");
+  await expect(status).toHaveText("Added 0 samples. 10 already stored.");
 
   await page.locator('[data-view="today"]:visible').first().click();
   const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
@@ -82,13 +83,22 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
   await expect(page.locator(".physiology-panel")).toContainText("7h 30m");
   const nutrition = page.locator(".nutrition-panel");
   const energyTile = (label: string) => nutrition.locator(".command-metric").filter({ has: page.getByText(label, { exact: true }) });
-  await expect(energyTile("Expended")).toContainText("1,010 kcal");
-  await expect(energyTile("Net balance")).toContainText("-594 kcal");
+  await expect(energyTile("Calories burned")).toContainText("1,010 kcal");
+  await expect(energyTile("Net calories")).toContainText("-594 kcal");
+  await expect(page.getByRole("region", { name: "Workouts", exact: true })).toContainText("35 min · 300 kcal");
+  await expect(page.locator(".health-overview")).not.toContainText("Unavailable");
+  await expect(page.getByText("More health data", { exact: true })).toHaveCount(0);
   const exercise = page.locator('[data-habit-card-id="habit-exercise"]');
   await expect(exercise).toContainText("Done via Apple Health");
   await exercise.getByText("Workout details").click();
   await expect(exercise).toContainText("Running");
   await expect(exercise).toContainText("300 kcal");
+  for (let days = 0; days < 3; days++) await page.getByRole("button", { name: "Previous day", exact: true }).click();
+  const earlierWorkout = page.getByRole("region", { name: "Workouts", exact: true });
+  await expect(earlierWorkout).toContainText("Walking");
+  await expect(earlierWorkout).toContainText("25 min · 115 kcal");
+  await expect(page.locator(".nutrition-panel")).toHaveCount(0);
+  await page.getByRole("button", { name: "Jump to today", exact: true }).click();
   await page.reload();
   await expect(intake).toHaveValue("416");
   await page.getByRole("button", { name: "Manage Apple Health" }).click();
@@ -133,6 +143,9 @@ test("imports, reviews, and restores local Apple Health samples independently of
   const panel = page.locator(".today-view [data-health-panel]");
   await expect(panel).toContainText("80 bpm");
   await expect(panel).not.toContainText("99 bpm");
+  const heartHeading = panel.getByRole("heading", { name: "Heart rate", exact: true });
+  await expect(heartHeading).toBeHidden();
+  await panel.getByText("More health data", { exact: true }).click();
   await panel.getByText("Hourly ranges from the latest source").click();
   const hours = panel.getByRole("table");
   await expect(hours.getByRole("row", { name: /GMT-7/ })).toContainText("60");
@@ -142,7 +155,7 @@ test("imports, reviews, and restores local Apple Health samples independently of
   await expect(panel).toContainText("Nutrition & Tracker");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("button", { name: "Previous day", exact: true }).click();
-  await expect(panel).toContainText("No heart rate readings for this date.");
+  await expect(panel.getByText("More health data", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Next day", exact: true }).click();
 
   await page.reload();
@@ -167,8 +180,7 @@ test("imports, reviews, and restores local Apple Health samples independently of
   await settingsPanel.getByRole("button", { name: "Delete health history" }).click();
   await expect(fileStatus).toHaveText("Local health history deleted.");
   await today.click();
-  await expect(panel).toBeVisible();
-  await expect(panel).toContainText("No heart rate readings for this date.");
+  await expect(panel).toBeEmpty();
   await settings.click();
   await settingsPanel.locator("#healthBackupFile").setInputFiles({
     name: "health.json", mimeType: "application/json", buffer: backup,
@@ -223,10 +235,10 @@ test("drives the whole dashboard from imported data, applies newer UUID revision
   await today.click();
   await expect(page.locator(".heart-reading")).toContainText("75 bpm");
   await expect(page.locator(".physiology-panel")).toContainText("7h 42m");
-  await expect(page.locator(".physiology-panel")).toContainText("54 bpm");
+  await expect(page.locator(".extra-health")).toContainText("54 bpm");
   await expect(page.locator(".nutrition-panel")).toContainText("-190 kcal");
-  await expect(page.locator(".nutrition-panel")).toContainText("8,420");
-  await expect(page.locator(".nutrition-panel")).toContainText("42 min");
+  await expect(page.locator(".extra-health")).toContainText("8,420");
+  await expect(page.locator(".workout-panel")).toContainText("42 min");
   await expect(page.locator(".macro-bar span")).toHaveCount(3);
 
   await settings.click();

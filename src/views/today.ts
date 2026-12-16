@@ -9,7 +9,7 @@ import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
 import { dashboardPreview } from "../data/dashboard-preview";
-import { renderHealthDay, renderPhysiology, renderShortcutPasteForm } from "./health";
+import { renderHealthDay, renderShortcutPasteForm } from "./health";
 import { dashboardTimeline, renderOccurrences, renderOperatingHero } from "./operating";
 
 export function renderToday(state: AppState, preview = false, fullDay = false, health?: HealthDay, manual = state): string {
@@ -68,9 +68,8 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
           <button class="command-text-button" data-action="jump-checklist">Check in</button>
         </div>`}
       </div>
-      <section class="physiology-panel" ${preview ? "" : "data-physiology-panel"} aria-labelledby="physiology-title">${renderPhysiology(example?.samples ?? [], state.selectedDate, now)}</section>
+      <div class="command-health" ${preview ? "" : "data-health-panel"}>${preview ? renderHealthDay(example?.samples ?? [], state.selectedDate, now, fullDay, true) : ""}</div>
       <section class="operating-hero" data-operating-hero data-daytime="${range.daytime}" aria-labelledby="operating-title">${renderOperatingHero(displayed, now, preview, fullDay)}</section>
-      <div class="command-health" ${preview ? "" : "data-health-panel"}>${renderHealthDay(example?.samples ?? [], state.selectedDate, now, fullDay)}</div>
       ${renderOccurrences(displayed, now, preview)}
       <footer class="command-motto"><strong>Earn the lift. Don’t borrow the high.</strong>
       ${preview ? "<p>Illustrative preview · Simulated data</p>" : '<button class="command-text-button" data-action="toggle-preview">Preview</button>'}</footer>

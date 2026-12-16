@@ -24,6 +24,7 @@ export function renderHealthConnection(state: { signedIn: boolean; paired: boole
       ${state.paired ? `<button class="secondary-button" data-action="disconnect-health" ${state.busy ? "disabled" : ""}>Disconnect automatic sync</button>` : ""}
     </div>` : `<p class="settings-note">Sign in under Device Sync on this page, then come back here to pair.</p>`}
     ${state.paired ? `<p class="settings-note">${date ? `Last received ${escapeHtml(nowFormat.format(date))}` : "Waiting for the first sync. Keep PulsHealth open and the iPhone unlocked until readings arrive."}</p>` : ""}
+    ${state.paired ? `<details><summary>Missing a workout?</summary><p class="settings-note">Check whether it appears under <strong>Explore → Workouts</strong> in PulsHealth. If it does, confirm <strong>Workouts</strong> itself is enabled under <strong>Raw Samples</strong>, then apply and sync. Workout Routes and Enhanced Workout Data aren’t required.</p></details>` : ""}
     ${state.message ? `<p class="settings-note" aria-live="polite">${escapeHtml(state.message)}</p>` : ""}
   </details>`;
 }
@@ -108,7 +109,7 @@ export function renderHealthSettings(lastImport: string | null, busy: boolean, m
     <p class="settings-note">${lastImport ? `Last import ${escapeHtml(Date.parse(lastImport) ? new Date(lastImport).toLocaleString() : "")}` : "No health data imported yet."}</p>`;
 }
 
-function tile(label: string, value: string, sub = "Unavailable", kind = "") {
+function tile(label: string, value: string, sub = "", kind = "") {
   return `<div class="command-metric ${kind}"><dt>${label}</dt><dd>${value}</dd><small>${sub}</small></div>`;
 }
 
@@ -120,27 +121,23 @@ function dayChange(current: number | null, previous: number | null, unit: string
   return `<span class="metric-delta" title="Compared with the previous day">${direction} ${number.format(Math.abs(change))} ${unit}<span class="chart-sr-only"> compared with the previous day</span></span>`;
 }
 
-export function renderPhysiology(samples: HealthSample[], date: string, now: number) {
-  const data = summarizeHealthDay(samples, date, now);
+function renderPhysiology(data: ReturnType<typeof summarizeHealthDay>, samples: HealthSample[], date: string, now: number) {
+  if (!data.restingHeart && !data.hrv) return "";
   const previous = summarizeHealthDay(samples, addDays(date, -1), now);
   const comparable = (a: HealthSample | undefined, b: HealthSample | undefined) => !!a && !!b && sourceKey(a) === sourceKey(b);
-  const total = data.sleep === null ? null : Math.round(data.sleep);
-  const sleep = total === null ? "—" : `${Math.floor(total / 60)}h ${total % 60}m`;
   return `
-    <h2 id="physiology-title" class="chart-sr-only">Physiology</h2>
-    <dl class="command-metrics">
-      ${tile("Sleep", sleep, total === null ? "Unavailable" : dayChange(data.sleep, previous.sleep, "min", !!data.sleepSource && data.sleepSource === previous.sleepSource))}
-      ${tile("Resting HR", format(data.restingHeart?.value, "bpm"), !data.restingHeart ? "Unavailable" :
-        dayChange(data.restingHeart.value, previous.restingHeart?.value ?? null, "bpm", comparable(data.restingHeart, previous.restingHeart)))}
-      ${tile("HRV", format(data.hrv?.value, "ms"), !data.hrv ? "Unavailable" :
+    <dl class="command-metrics extra-health-metrics">
+      ${data.restingHeart ? tile("Resting HR", format(data.restingHeart.value, "bpm"),
+        dayChange(data.restingHeart.value, previous.restingHeart?.value ?? null, "bpm", comparable(data.restingHeart, previous.restingHeart))) : ""}
+      ${data.hrv ? tile("HRV", format(data.hrv.value, "ms"),
         dayChange(data.hrv.value, previous.hrv?.value ?? null, "ms", data.hrvMethod === previous.hrvMethod && comparable(data.hrv, previous.hrv)) +
-        `<span class="chart-sr-only"> ${data.hrvMethod}</span>`)}
+        `<span class="chart-sr-only"> ${data.hrvMethod}</span>`) : ""}
     </dl>`;
 }
 
-export function renderHealthDay(samples: HealthSample[], date: string, now = Date.now(), fullDay = false) {
-  const data = summarizeHealthDay(samples, date, now);
-  const { buckets, latest, dietaryEnergy, sources } = data;
+function renderHeartRate(data: ReturnType<typeof summarizeHealthDay>, date: string, now: number, fullDay: boolean) {
+  const { buckets, latest, sources } = data;
+  if (!latest) return "";
   const timeline = dashboardTimeline(date, now, fullDay);
   const { start, end, fraction } = timeline;
   const recordedHours = buckets.filter(bucket => bucket.count > 0);
@@ -157,17 +154,11 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
   const intervalTime = new Intl.DateTimeFormat(undefined, {
     hour: "numeric", minute: "2-digit", ...(day.end - day.start === 86_400_000 ? {} : { timeZoneName: "shortOffset" }),
   });
-  const macros = ["Protein", "Carbs", "Fat"];
-  const kcal = data.macros.map((grams, i) => grams === null ? null : grams * (i === 2 ? 9 : 4));
-  const macroTotal = kcal.reduce<number>((sum, value) => sum + (value ?? 0), 0);
-  const amount = (value: number | null, unit: string) => format(value === null ? null : Math.round(value), unit);
-
   return `
     <section class="command-panel heart-panel" aria-labelledby="heart-title">
       <header><h2 id="heart-title">Heart rate</h2></header>
-      <div class="heart-reading"><strong>${format(latest?.value, "bpm")}</strong>
-        <div><span>${latest ? "Latest recorded" : "No heart rate readings for this date."}</span>
-        ${latest ? `<small>${escapeHtml(time.format(latest.start))} · ${escapeHtml(sampleSource(latest))}</small>` : ""}</div></div>
+      <div class="heart-reading"><strong>${format(latest.value, "bpm")}</strong>
+        <div><span>Latest recorded</span><small>${escapeHtml(time.format(latest.start))} · ${escapeHtml(sampleSource(latest))}</small></div></div>
       <svg class="day-chart health-day-chart" viewBox="0 0 ${plot.width} ${plot.height}" role="img" aria-label="Hourly heart rate ranges and averages">
         ${Array.from({ length: 4 }, (_, index) => Math.round(upper - (upper - lower) * index / 3)).map(value => `<line class="chart-grid-line" x1="${plot.left}" x2="${plot.right}" y1="${y(value)}" y2="${y(value)}"/><text x="${plot.left - 8}" y="${y(value) + 4}" text-anchor="end">${value}</text>`).join("")}
         ${now >= start && now < end ? `<line class="chart-now" x1="${plotX(fraction(now))}" x2="${plotX(fraction(now))}" y1="${plot.top}" y2="${plot.bottom}"/>` : ""}
@@ -197,30 +188,56 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
             <tbody>${recordedHours.map(bucket => `<tr><th scope="row">${escapeHtml(intervalTime.format(bucket.start))}</th>
               <td>${number.format(bucket.min)}</td><td>${number.format(bucket.max)}</td><td>${number.format(bucket.sum / bucket.count)}</td><td>${bucket.count}</td></tr>`).join("")}</tbody>
           </table></details>` : ""}
-    </section>
-    <section class="command-panel nutrition-panel" aria-labelledby="nutrition-title">
-      <header><h2 id="nutrition-title">Nutrition &amp; energy</h2><span>${data.partial ? "Day incomplete" : "Daily record"}</span></header>
-      <dl class="command-metrics">
-        ${tile("Consumed", amount(data.intake, "kcal"), data.intake === null ? "Unavailable" : "")}
-        ${tile("Expended", amount(data.expended, "kcal"), data.expended !== null ? data.partial && data.expendedThrough !== null ? `Through ${escapeHtml(time.format(data.expendedThrough))}` : "Estimated total" : data.active === null ? "Unavailable" : `${number.format(Math.round(data.active))} active only`)}
-        ${tile("Net balance", amount(data.balance, "kcal"), data.balance === null ? "Unavailable" : "Consumed minus expended")}
-      </dl>
-      <div class="macro-bar ${macroTotal && kcal.every(value => value !== null) ? "" : "empty"}" aria-label="Macro energy distribution">
-        ${macroTotal && kcal.every(value => value !== null) ? kcal.map((value, i) => `<span class="macro-${i}" style="flex-grow:${value}" title="${macros[i]} ${Math.round(value! / macroTotal * 100)}%"></span>`).join("") : ""}
-      </div>
-      <dl class="command-metrics macro-metrics">${macros.map((name, i) => tile(`<i></i>${name}`, format(data.macros[i], "g"), "", `macro-key-${i}`)).join("")}</dl>
-      <dl class="command-metrics activity-metrics">
-        ${tile("Steps", amount(data.steps, ""), data.steps === null ? "Unavailable" : "")}
-        ${tile("Exercise", amount(data.exercise, "min"), data.exercise === null ? "Unavailable" : "")}
-      </dl>
-      ${dietaryEnergy.length || data.workouts.length ? `<div class="nutrition-details">
-        ${dietaryEnergy.length ? `<details><summary>${dietaryEnergy[0]?.attributes.shortcutCalorieDate ? "Imported daily total" : `${dietaryEnergy.length} recorded ${dietaryEnergy.length === 1 ? "entry" : "entries"}`}</summary>
-          ${dietaryEnergy[0]?.attributes.shortcutCalorieDate ? "" : '<p class="settings-note">Source timestamps may differ from meal times.</p>'}
-          <ul class="health-intake-list">${dietaryEnergy.slice(-5).reverse().map(sample => `<li><strong>${format(sample.value, "kcal")}</strong>
-            <span>${sample.attributes.shortcutCalorieDate ? "" : `${escapeHtml(time.format(sample.start))} · `}${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}
-        ${data.workouts.length ? `<details><summary>Workouts</summary><ul class="health-intake-list">${data.workouts.map(sample => {
-          const calories = workoutCalories(sample);
-          return `<li><strong>${escapeHtml(workoutName(sample))}</strong><span>${format(sample.value, "min")}${calories !== null ? ` · ${amount(calories, "kcal")}` : ""} · ${escapeHtml(sampleSource(sample))}</span></li>`;
-        }).join("")}</ul></details>` : ""}</div>` : ""}
     </section>`;
+}
+
+const amount = (value: number, unit: string) => format(Math.round(value), unit);
+
+export function renderHealthDay(samples: HealthSample[], date: string, now = Date.now(), fullDay = false, preview = false, connected = false) {
+  const data = summarizeHealthDay(samples, date, now);
+  const { dietaryEnergy, intake, expended, burnThrough, expendedThrough, balance, active, sleep, sleepStart, wakeTime, workouts } = data;
+  const macros = ["Protein", "Carbs", "Fat"];
+  const kcal = data.macros.map((grams, i) => grams === null ? null : grams * (i === 2 ? 9 : 4));
+  const macroTotal = kcal.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const hasMacros = data.macros.some(value => value !== null);
+  const hasDetails = data.latest || data.restingHeart || data.hrv || data.steps !== null || hasMacros;
+  const hasCalories = intake !== null || burnThrough !== null || active !== null;
+  const future = dayTimeline(date).start > now;
+  const sleepMinutes = sleep === null ? null : Math.round(sleep);
+  const missing = [sleep === null ? "sleep" : "", intake === null ? "food calories" : "", active === null && burnThrough === null ? "energy burned" : ""].filter(Boolean);
+  const hasCoreReadings = sleep !== null || hasCalories || workouts.length > 0;
+  if (!hasCoreReadings && !hasDetails && (!connected || future)) return "";
+
+  return `<section class="command-panel health-overview" aria-labelledby="health-overview-title">
+    <header><h2 id="health-overview-title">Apple Health</h2></header>
+    ${sleepMinutes !== null ? `<section class="physiology-panel health-summary-group" aria-label="Sleep">
+      <dl class="command-metrics">
+        ${tile("Time asleep", `${Math.floor(sleepMinutes / 60)}h ${sleepMinutes % 60}m`)}
+        ${sleepStart === null ? "" : tile("Bedtime", escapeHtml(time.format(sleepStart)))}
+        ${wakeTime === null ? "" : tile("Wake time", escapeHtml(time.format(wakeTime)))}
+      </dl>
+    </section>` : ""}
+    ${hasCalories ? `<section class="nutrition-panel health-summary-group" aria-label="Calories">
+      <dl class="command-metrics">
+        ${intake === null ? "" : tile("Calories eaten", amount(intake, "kcal"))}
+        ${burnThrough !== null ? tile("Calories burned", amount(burnThrough, "kcal"), (data.partial || expended === null) && expendedThrough !== null ? `Through ${escapeHtml(time.format(expendedThrough))}` : "") : active !== null ? tile("Active calories", amount(active, "kcal"), "Total burn unavailable") : ""}
+        ${balance === null ? "" : tile("Net calories", amount(balance, "kcal"), "Eaten minus burned")}
+      </dl>
+      ${dietaryEnergy.length ? `<details data-health-section="food" class="nutrition-details"><summary>${dietaryEnergy[0]?.attributes.shortcutCalorieDate ? "Imported daily total" : `${dietaryEnergy.length} recorded ${dietaryEnergy.length === 1 ? "entry" : "entries"}`}</summary>
+        <ul class="health-intake-list">${dietaryEnergy.slice(-5).reverse().map(sample => `<li><strong>${format(sample.value, "kcal")}</strong>
+          <span>${sample.attributes.shortcutCalorieDate ? "" : `${escapeHtml(time.format(sample.start))} · `}${escapeHtml(sampleSource(sample))}</span></li>`).join("")}</ul></details>` : ""}
+    </section>` : ""}
+    ${workouts.length ? `<section class="workout-panel health-summary-group" aria-label="Workouts"><h3>${workouts.length === 1 ? "Workout" : "Workouts"}</h3><ul class="health-intake-list">${workouts.map(sample => {
+      const calories = workoutCalories(sample);
+      return `<li><strong>${escapeHtml(workoutName(sample))}</strong><span>${[escapeHtml(time.format(sample.start)), sample.value === null ? "" : amount(sample.value, "min"), calories === null ? "" : amount(calories, "kcal")].filter(Boolean).join(" · ")}</span></li>`;
+    }).join("")}</ul></section>` : ""}
+    ${connected && !future && missing.length ? `<p class="command-empty health-coverage">${!hasCoreReadings && !hasDetails ? "No Apple Health readings for this date." : `Not received for this date: ${missing.join(", ")}.`}</p>` : ""}
+    ${hasDetails ? `<details class="extra-health" data-health-section="extra" ${preview ? "open" : ""}><summary>More health data</summary>
+      ${renderPhysiology(data, samples, date, now)}
+      ${data.steps === null ? "" : `<dl class="command-metrics extra-health-metrics">${tile("Steps", amount(data.steps, ""))}</dl>`}
+      ${hasMacros ? `${macroTotal > 0 && kcal.every(value => value !== null) ? `<div class="macro-bar" aria-label="Macro energy distribution">${kcal.map((value, i) => `<span class="macro-${i}" style="flex-grow:${value}" title="${macros[i]} ${Math.round(value! / macroTotal * 100)}%"></span>`).join("")}</div>` : ""}
+        <dl class="command-metrics macro-metrics">${macros.map((name, i) => data.macros[i] === null ? "" : tile(`<i></i>${name}`, format(data.macros[i], "g"), "", `macro-key-${i}`)).join("")}</dl>` : ""}
+      ${renderHeartRate(data, date, now, fullDay)}
+    </details>` : ""}
+  </section>`;
 }

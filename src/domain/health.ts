@@ -462,7 +462,7 @@ export function summarizeHealthDay(samples: HealthSample[], date: string, now = 
     restingHeart: during(byType(metric.restingHeart)).at(-1),
     hrv,
     hrvMethod: hrv?.metadata.some(([key, value]) => /method/i.test(key) && /rmssd/i.test(value)) ? "RMSSD" : "SDNN",
-    intake, expended, expendedThrough: energy?.through ?? null, active: activeCalories,
+    intake, expended, burnThrough: energy?.value ?? null, expendedThrough: energy?.through ?? null, active: activeCalories,
     balance: !comparableEnergy || intake === null || dietaryEnergy.some(item => sampleEnd(item) > comparableEnergy.through)
       ? null : intake - comparableEnergy.value,
     macros: [dietary(metric.protein), dietary(metric.carbs), dietary(metric.fat)],

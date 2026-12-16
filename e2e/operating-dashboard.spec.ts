@@ -8,7 +8,7 @@ test("opens operating level first, saves corrections and isolates simulated data
   const hero = page.getByRole("heading", { name: "Operating level", exact: true });
   await expect(hero).toBeInViewport();
   await expect(page.locator("[data-operating-value]")).toHaveText("0.0");
-  await expect(page.getByRole("heading", { name: "Nutrition & energy" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apple Health", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Check in" })).toBeInViewport();
   await page.getByRole("button", { name: "Check in" }).click();
   await page.getByRole("button", { name: "Complete Sunlight", exact: true }).click();
@@ -24,7 +24,7 @@ test("opens operating level first, saves corrections and isolates simulated data
 
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(page.getByText("Simulated data", { exact: true })).toBeVisible();
-  await expect(page.locator(".physiology-panel")).toContainText("SDNN");
+  await expect(page.locator(".extra-health")).toContainText("SDNN");
   await expect(page.locator(".nutrition-panel")).toContainText("1,840 kcal");
   await expect(page.locator(".macro-bar span")).toHaveCount(3);
   await page.getByLabel("Hourly detail").fill("8");
