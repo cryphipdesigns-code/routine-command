@@ -1,4 +1,4 @@
-import type { AppState, Comparator, CurveParameters, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
+import type { AppState, Comparator, ExerciseDetails, Habit, HabitDraft, HabitDirection, InputType, NotificationSettings } from "./types";
 import { CloudSyncController, type CloudSyncSnapshot, type HealthConnection } from "./data/cloud-sync";
 import { clearHealthSamples, exportHealthSamples, loadHealthDay, saveHealthSamples } from "./data/health-repository";
 import { currentPushSubscription, enablePushNotifications, pushSupportMessage, removeDevicePush, sendTestPush } from "./data/push-notifications";
@@ -6,7 +6,6 @@ import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
 import { combineHealthReadings, metric, parseAppleHealthExport, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay, type HealthSample } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
-import { curveFields, provisionalCurve, validCurve } from "./domain/operating";
 import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
 import {
@@ -21,7 +20,6 @@ import { renderCloudSync } from "./views/settings";
 import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
 import { renderHealthConnection, renderHealthDay, renderHealthSettings, renderHealthStatus } from "./views/health";
-import { dashboardTimeline, localTimestamp, plotX, renderCurveEditor, renderCurvePreview, renderOccurrenceEditor, renderOperatingHero } from "./views/operating";
 import { renderShell, renderSyncStatus } from "./views/shell";
 
 const HABIT_COLORS = [
@@ -121,9 +119,8 @@ export class TrackerApp {
   private healthCloudCache: { key: string; samples: HealthSample[] } | null = null;
   private healthCloudChecked = 0;
   private healthCloudPending: Promise<boolean> | null = null;
-  private preview = false;
-  private fullDay = false;
-  private occurrenceId: string | null = null;
+  private todayHealthOpen = false;
+  private trendHealthOpen = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -167,10 +164,13 @@ export class TrackerApp {
       if (!(input instanceof HTMLInputElement)) return;
       if (input.type === "time") this.saveTimeInput(input);
       if (input.hasAttribute("data-health-hour")) this.selectHealthHour(input.value);
-      if (input.closest("#habitForm") && (input.name === "direction" || curveFields.some(({ key }) => key === input.name))) {
-        this.updateCurvePreview();
-      }
     });
+    this.root.addEventListener("toggle", event => {
+      const detail = event.target;
+      if (!(detail instanceof HTMLDetailsElement) || !this.root.contains(detail)) return;
+      if (detail.hasAttribute("data-today-health")) this.todayHealthOpen = detail.open;
+      if (detail.hasAttribute("data-trend-health")) this.trendHealthOpen = detail.open;
+    }, true);
     this.root.addEventListener("focusout", (event) => {
       if (event.target instanceof HTMLInputElement && event.target.type === "time") {
         this.saveTimeInput(event.target);
@@ -207,7 +207,6 @@ export class TrackerApp {
     this.refreshCalendar();
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      this.updateOperatingClock();
       if (this.healthConnection) void this.checkHealthConnection();
     }, 30_000);
   }
@@ -228,19 +227,25 @@ export class TrackerApp {
     // Pointer and time-input edits can defer a render until after an effect was
     // shown. Keep its actual root so neither the effect nor its timer is lost.
     const state = this.store.snapshot;
-    const context = `${state.activeView}:${state.selectedDate}:${state.reviewAnchor}:${state.reviewMode}:${state.settings.weekStartsOn}:${this.preview}:${this.fullDay}`;
+    const context = `${state.activeView}:${state.selectedDate}:${state.reviewAnchor}:${state.reviewMode}:${state.settings.weekStartsOn}`;
     const sameContext = this.renderedContext === context;
     const effects = sameContext
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
     const healthPanel = sameContext && this.root.querySelector<HTMLElement>("[data-health-panel]");
     const healthHelp = sameContext && this.root.querySelector<HTMLElement>("[data-health-sync-result]");
-    this.root.innerHTML = renderShell(this.stateWithHealth(), this.cloudSync.snapshot, this.preview, this.fullDay, this.healthDays.get(state.selectedDate), state);
+    this.todayHealthOpen = this.root.querySelector<HTMLDetailsElement>("[data-today-health]")?.open ?? this.todayHealthOpen;
+    this.trendHealthOpen = this.root.querySelector<HTMLDetailsElement>("[data-trend-health]")?.open ?? this.trendHealthOpen;
+    this.root.innerHTML = renderShell(this.stateWithHealth(), this.cloudSync.snapshot, this.healthDays, state);
     this.renderedContext = context;
     effects.forEach(element => this.root.querySelector(`#${element.id}`)?.replaceWith(element));
     if (healthPanel) this.root.querySelector("[data-health-panel]")?.replaceWith(healthPanel);
     else if (!sameContext) void this.refreshHealthPanel();
     if (healthHelp) this.root.querySelector("[data-health-sync-result]")?.replaceWith(healthHelp);
+    const todayHealth = this.root.querySelector<HTMLDetailsElement>("[data-today-health]");
+    const trendHealth = this.root.querySelector<HTMLDetailsElement>("[data-trend-health]");
+    if (todayHealth) todayHealth.open = this.todayHealthOpen;
+    if (trendHealth) trendHealth.open = this.trendHealthOpen;
     this.updateHealthStatus();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
@@ -253,7 +258,6 @@ export class TrackerApp {
     this.renderPushDeviceStatus();
     if (this.modalHabitId !== null) this.showHabitModal(this.modalHabitId || undefined);
     if (this.exceptionContext) this.showExceptionModal();
-    if (this.occurrenceId !== null) this.showOccurrence();
   }
 
   private editingHealthPasteOrTime(): boolean {
@@ -273,7 +277,6 @@ export class TrackerApp {
   private refreshCalendar(): void {
     this.store.refreshCalendarDay();
     void this.checkHealthConnection();
-    this.updateOperatingClock();
     void this.updateAppBadge();
     if (this.calendarTimer !== null) window.clearTimeout(this.calendarTimer);
     const midnight = new Date();
@@ -287,8 +290,6 @@ export class TrackerApp {
     if (viewButton?.dataset.view) {
       this.modalHabitId = null;
       this.exceptionContext = null;
-      this.occurrenceId = null;
-      this.preview = false;
       this.healthShowPaste = false;
       this.healthShowResult = false;
       ++this.healthClipboardRequest;
@@ -306,17 +307,6 @@ export class TrackerApp {
     const action = button.dataset.action;
 
     switch (action) {
-      case "toggle-preview":
-        this.preview = !this.preview;
-        this.fullDay = false;
-        this.render();
-        window.scrollTo({ top: 0, behavior: "instant" });
-        break;
-      case "toggle-chart-window":
-        this.fullDay = !this.fullDay;
-        this.render();
-        this.root.querySelector<HTMLButtonElement>('[data-action="toggle-chart-window"]')?.focus({ preventScroll: true });
-        break;
       case "health-header":
         if (this.healthConnection) {
           void this.checkHealthConnection(true).then(available => {
@@ -358,24 +348,6 @@ export class TrackerApp {
         this.healthMessage = "When Shortcuts finishes, switch back here and tap Sync Apple Health or paste the copied result below.";
         const message = this.root.querySelector(".health-message");
         if (message) message.textContent = this.healthMessage;
-        break;
-      case "jump-checklist": {
-        const heading = this.root.querySelector<HTMLElement>("#scheduled-title");
-        heading?.scrollIntoView({ block: "start" });
-        heading?.focus({ preventScroll: true });
-        break;
-      }
-      case "add-occurrence":
-      case "edit-occurrence":
-        this.occurrenceId = button.dataset.eventId ?? "";
-        this.showOccurrence();
-        break;
-      case "delete-occurrence":
-        if (this.occurrenceId && window.confirm("Delete this timed occurrence?")) {
-          const id = this.occurrenceId;
-          this.closeModal();
-          this.store.removeOccurrence(id);
-        }
         break;
       case "select-health-hour":
         if (button.dataset.hour !== undefined) this.selectHealthHour(button.dataset.hour);
@@ -907,24 +879,6 @@ export class TrackerApp {
         .then((verified) => this.toast(verified ? "Signed in and synced" : "Code could not be verified"));
       return;
     }
-    if (form.matches("#occurrenceForm")) {
-      event.preventDefault();
-      const data = new FormData(form);
-      const id = this.occurrenceId || undefined;
-      const when = String(data.get("when") ?? "");
-      const previous = this.store.snapshot.occurrences?.find(item => item.id === id);
-      const original = previous ? new Date(previous.occurredAt) : null;
-      const time = original && localTimestamp(original) === when ? original : new Date(when);
-      this.occurrenceId = null;
-      if (!this.store.saveOccurrence(String(data.get("habitId") ?? ""), time, Number(data.get("intensity")), numberOrNull(data.get("duration")), id)) {
-        this.occurrenceId = id ?? "";
-        this.toast("Choose a valid time and intensity.");
-        return;
-      }
-      this.closeModal();
-      this.toast("Occurrence saved");
-      return;
-    }
     if (form.matches("#healthExportForm")) {
       event.preventDefault();
       const data = new FormData(form);
@@ -956,11 +910,6 @@ export class TrackerApp {
     const maximum = numberOrNull(data.get("targetMax"));
     const name = String(data.get("name") ?? "").trim();
     const startDate = String(data.get("startDate") ?? "").trim();
-    const curve = this.readCurve(data);
-    if (!validCurve(curve)) {
-      this.toast("Adjust the curve so the delayed peak is 40 points or less.");
-      return;
-    }
 
     if (!name) {
       this.toast("Give the habit a name");
@@ -993,7 +942,6 @@ export class TrackerApp {
       comparator,
       targetMin: minimum,
       targetMax: maximum,
-      curve,
     };
     this.modalHabitId = null;
     this.store.upsertHabit(draft);
@@ -1015,34 +963,8 @@ export class TrackerApp {
   private closeModal(): void {
     this.modalHabitId = null;
     this.exceptionContext = null;
-    this.occurrenceId = null;
     const root = this.root.querySelector<HTMLElement>("#modalRoot");
     if (root) root.innerHTML = "";
-  }
-
-  private showOccurrence(): void {
-    const root = this.root.querySelector<HTMLElement>("#modalRoot");
-    if (!root) return;
-    const state = this.store.snapshot;
-    const occurrence = state.occurrences?.find(item => item.id === this.occurrenceId);
-    if (this.occurrenceId && !occurrence) return;
-    root.innerHTML = renderOccurrenceEditor(state, occurrence);
-    queueMicrotask(() => root.querySelector<HTMLElement>('select, input')?.focus());
-  }
-
-  private readCurve(data: FormData): CurveParameters {
-    return Object.fromEntries(curveFields.map(({ key }) => [key, numberOrNull(data.get(key))])) as unknown as CurveParameters;
-  }
-
-  private updateCurvePreview(): void {
-    const form = this.root.querySelector<HTMLFormElement>("#habitForm");
-    const target = form?.querySelector<HTMLElement>("[data-curve-preview]");
-    if (!form || !target) return;
-    const data = new FormData(form);
-    const curve = this.readCurve(data);
-    target.innerHTML = validCurve(curve)
-      ? renderCurvePreview(curve, data.get("direction") === "avoid" ? "avoid" : "build")
-      : '<p class="field-hint">Choose valid settings with a delayed peak at or below 40 points.</p>';
   }
 
   private showExceptionModal(): void {
@@ -1098,7 +1020,6 @@ export class TrackerApp {
           <fieldset class="form-group"><div class="legend-row"><legend>Scheduled days</legend><span><button type="button" data-action="all-weekdays">Weekdays</button><button type="button" data-action="every-day">Every day</button></span></div><div class="weekday-picker">${[0, 1, 2, 3, 4, 5, 6].map((day) => `<label><input type="checkbox" name="weekdays" value="${day}" ${weekdays.includes(day) ? "checked" : ""}/><span>${dayName(day, "narrow")}</span></label>`).join("")}</div></fieldset>
           <label class="field"><span>Start / resume date <small>Optional</small></span><input type="date" name="startDate" min="${todayKey()}" value="${startDate}"/><small class="field-hint">${activeRule ? "Choose a future date to pause this habit until then. Leave blank to keep it active." : "Leave blank to begin today."}</small></label>
           <label class="optional-toggle" style="--habit-preview:${habit?.color ?? HABIT_COLORS[0]}"><span><strong>Optional habit</strong><small>Track it without lowering adherence when it is missed.</small></span><input type="checkbox" name="optional" ${habit?.optional ? "checked" : ""}/><i></i></label>
-          ${renderCurveEditor((habit?.curve ?? provisionalCurve).parameters, direction, !habit?.curve || habit.curve.id === provisionalCurve.id)}
           <fieldset class="form-group"><legend>Style</legend><div class="style-picker"><div class="color-picker">${HABIT_COLORS.map((color) => `<label style="--choice:${color}" title="${HABIT_COLOR_NAMES[color]}"><input type="radio" name="color" value="${color}" aria-label="${HABIT_COLOR_NAMES[color]}" ${color === (habit?.color ?? HABIT_COLORS[0]) ? "checked" : ""}/><span></span></label>`).join("")}</div><div class="icon-picker">${HABIT_ICONS.map((item) => `<label title="${HABIT_ICON_NAMES[item]}"><input type="radio" name="icon" value="${item}" aria-label="${HABIT_ICON_NAMES[item]}" ${item === (habit?.icon ?? "target") ? "checked" : ""}/><span>${icon(item, 19)}</span></label>`).join("")}</div></div></fieldset>
           ${habit ? '<p class="version-note">Earlier records keep their original rules. A future start date pauses this habit until that day.</p>' : ""}
           <footer><button type="button" class="secondary-button" data-action="close-modal">Cancel</button><button type="submit" class="primary-button">${habit ? "Save changes" : "Add habit"}</button></footer>
@@ -1154,7 +1075,7 @@ export class TrackerApp {
     const request = ++this.healthPanelRequest;
     const state = this.store.snapshot;
     const context = this.renderedContext;
-    if (this.preview || state.activeView === "habits") return;
+    if (state.activeView === "habits") return;
     const date = state.activeView === "today" ? state.selectedDate : null;
     const today = todayKey();
     let first = date;
@@ -1187,7 +1108,7 @@ export class TrackerApp {
         const now = Date.now();
         if (panel) {
           const open = new Set(Array.from(panel.querySelectorAll<HTMLDetailsElement>("details[open][data-health-section]"), detail => detail.dataset.healthSection));
-          panel.innerHTML = renderHealthDay(samples, date, now, this.fullDay, false, Boolean(this.healthConnection));
+          panel.innerHTML = renderHealthDay(samples, date, now, Boolean(this.healthConnection));
           panel.querySelectorAll<HTMLDetailsElement>("details[data-health-section]").forEach(detail => { detail.open = open.has(detail.dataset.healthSection); });
         }
       } else if (panel) {
@@ -1255,10 +1176,8 @@ export class TrackerApp {
       this.healthCloudPending = null;
       this.healthDays.clear();
       if (this.store.snapshot.activeView === "today") {
-        const date = this.store.snapshot.selectedDate;
-        const now = Date.now();
         const panel = this.root.querySelector<HTMLElement>("[data-health-panel]");
-        if (panel) panel.innerHTML = renderHealthDay([], date, now, this.fullDay);
+        if (panel) panel.innerHTML = "";
       }
       this.updateHealthPairing();
       this.render();
@@ -1330,28 +1249,6 @@ export class TrackerApp {
       if (status) status.textContent = this.healthShowResult ? this.healthMessage : "";
       const submit = help?.querySelector<HTMLButtonElement>("button[type=submit]");
       if (submit) submit.disabled = this.healthBusy;
-    }
-  }
-
-  private updateOperatingClock(): void {
-    if (this.preview) return;
-    const hero = this.root.querySelector<HTMLElement>("[data-operating-hero]");
-    if (!hero) return;
-    const now = Date.now();
-    const state = this.store.snapshot;
-    const timeline = dashboardTimeline(state.selectedDate, now, this.fullDay);
-    const previous = hero.dataset.daytime;
-    hero.innerHTML = renderOperatingHero(state, now, false, this.fullDay);
-    hero.dataset.daytime = String(timeline.daytime);
-    if (previous !== hero.dataset.daytime) {
-      void this.refreshHealthPanel();
-      return;
-    }
-    const line = this.root.querySelector(".health-day-chart .chart-now");
-    if (line) {
-      const x = String(plotX(timeline.fraction(now)));
-      line.setAttribute("x1", x);
-      line.setAttribute("x2", x);
     }
   }
 

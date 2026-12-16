@@ -72,12 +72,12 @@ describe("Apple Health data", () => {
   it("shows partial calorie burn with its cutoff, never an all-day net on incomplete data", () => {
     const recorded = [sample(metric.resting, 0, 18, 1150, "kcal"), sample(metric.active, 6, 18, 450, "kcal"), sample(metric.intake, 12, 12, 500, "kcal")];
     expect(summarizeHealthDay(recorded, date, end)).toMatchObject({ burnThrough: 1600, expendedThrough: start + 18 * hour, expended: null, balance: null });
-    const html = renderHealthDay(recorded, date, end, false, false, true);
+    const html = renderHealthDay(recorded, date, end, true);
     expect(html).toContain("Calories burned");
     expect(html).toContain("Through");
     expect(html).toContain("Not received for this date: sleep.");
     expect(html).not.toMatch(/Net calories|More health data|No workout/);
-    expect(renderHealthDay([], date, end, false, false, true)).toContain("No Apple Health readings for this date.");
-    expect(renderHealthDay([], date, end, false, false, false)).toBe("");
+    expect(renderHealthDay([], date, end, true)).toContain("No Apple Health readings for this date.");
+    expect(renderHealthDay([], date, end)).toBe("");
   });
 });

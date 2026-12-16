@@ -2,10 +2,12 @@ import { metric, sampleSource, sourceKey, summarizeHealthDay, workoutCalories, w
 import { addDays } from "../domain/dates";
 import { dayTimeline } from "../domain/operating";
 import { escapeHtml, icon } from "../ui";
-import { chartTicks, dashboardTimeline, plot, plotX } from "./operating";
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const hourLabel = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
+const plot = { left: 38, right: 470, top: 12, bottom: 132, width: 480, height: 160 };
+const plotX = (fraction: number) => plot.left + (plot.right - plot.left) * fraction;
 const nowFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const format = (value: number | null | undefined, unit: string) => value == null ? "—" :
   `${number.format(value)}${unit ? ` <small>${unit}</small>` : ""}`;
@@ -135,24 +137,19 @@ function renderPhysiology(data: ReturnType<typeof summarizeHealthDay>, samples: 
     </dl>`;
 }
 
-function renderHeartRate(data: ReturnType<typeof summarizeHealthDay>, date: string, now: number, fullDay: boolean) {
+function renderHeartRate(data: ReturnType<typeof summarizeHealthDay>, date: string, now: number) {
   const { buckets, latest, sources } = data;
   if (!latest) return "";
-  const timeline = dashboardTimeline(date, now, fullDay);
-  const { start, end, fraction } = timeline;
+  const { start, end, fraction } = dayTimeline(date);
   const recordedHours = buckets.filter(bucket => bucket.count > 0);
-  const displayedHours = buckets.map((bucket, index) => ({ ...bucket, index })).filter(bucket => {
-    const center = (bucket.start + bucket.end) / 2;
-    return center >= start && center < end;
-  });
+  const displayedHours = buckets.map((bucket, index) => ({ ...bucket, index }));
   const selected = displayedHours.filter(bucket => bucket.count > 0).at(-1)
     ?? displayedHours.filter(bucket => bucket.start <= now).at(-1) ?? displayedHours[0]!;
   const lower = Math.min(40, ...recordedHours.map(bucket => Math.floor(bucket.min / 40) * 40));
   const upper = Math.max(160, ...recordedHours.map(bucket => Math.ceil(bucket.max / 40) * 40));
   const y = (value: number) => plot.bottom - (value - lower) / (upper - lower) * (plot.bottom - plot.top);
-  const day = dayTimeline(date);
   const intervalTime = new Intl.DateTimeFormat(undefined, {
-    hour: "numeric", minute: "2-digit", ...(day.end - day.start === 86_400_000 ? {} : { timeZoneName: "shortOffset" }),
+    hour: "numeric", minute: "2-digit", ...(end - start === 86_400_000 ? {} : { timeZoneName: "shortOffset" }),
   });
   return `
     <section class="command-panel heart-panel" aria-labelledby="heart-title">
@@ -170,7 +167,8 @@ function renderHeartRate(data: ReturnType<typeof summarizeHealthDay>, date: stri
             <line x1="${x}" x2="${x}" y1="${y(bucket.max)}" y2="${y(bucket.min) + 0.1}"/>
             <circle cx="${x}" cy="${y(bucket.sum / bucket.count)}" r="3.1"/></g>`;
         }).join("")}
-        ${chartTicks(timeline)}
+        ${[start, ...[6, 12, 18].map(hour => new Date(start).setHours(hour, 0, 0, 0)), end].map(instant =>
+          `<text x="${plotX(fraction(instant))}" y="155" text-anchor="${instant === start ? "start" : instant === end ? "end" : "middle"}">${escapeHtml(hourLabel.format(instant))}</text>`).join("")}
       </svg>
       ${recordedHours.length ? `
         <div class="heart-hour-control">
@@ -193,7 +191,7 @@ function renderHeartRate(data: ReturnType<typeof summarizeHealthDay>, date: stri
 
 const amount = (value: number, unit: string) => format(Math.round(value), unit);
 
-export function renderHealthDay(samples: HealthSample[], date: string, now = Date.now(), fullDay = false, preview = false, connected = false) {
+export function renderHealthDay(samples: HealthSample[], date: string, now = Date.now(), connected = false) {
   const data = summarizeHealthDay(samples, date, now);
   const { dietaryEnergy, intake, expended, burnThrough, expendedThrough, balance, active, sleep, sleepStart, wakeTime, workouts } = data;
   const macros = ["Protein", "Carbs", "Fat"];
@@ -232,12 +230,12 @@ export function renderHealthDay(samples: HealthSample[], date: string, now = Dat
       return `<li><strong>${escapeHtml(workoutName(sample))}</strong><span>${[escapeHtml(time.format(sample.start)), sample.value === null ? "" : amount(sample.value, "min"), calories === null ? "" : amount(calories, "kcal")].filter(Boolean).join(" · ")}</span></li>`;
     }).join("")}</ul></section>` : ""}
     ${connected && !future && missing.length ? `<p class="command-empty health-coverage">${!hasCoreReadings && !hasDetails ? "No Apple Health readings for this date." : `Not received for this date: ${missing.join(", ")}.`}</p>` : ""}
-    ${hasDetails ? `<details class="extra-health" data-health-section="extra" ${preview ? "open" : ""}><summary>More health data</summary>
+    ${hasDetails ? `<details class="extra-health" data-health-section="extra"><summary>More health data</summary>
       ${renderPhysiology(data, samples, date, now)}
       ${data.steps === null ? "" : `<dl class="command-metrics extra-health-metrics">${tile("Steps", amount(data.steps, ""))}</dl>`}
       ${hasMacros ? `${macroTotal > 0 && kcal.every(value => value !== null) ? `<div class="macro-bar" aria-label="Macro energy distribution">${kcal.map((value, i) => `<span class="macro-${i}" style="flex-grow:${value}" title="${macros[i]} ${Math.round(value! / macroTotal * 100)}%"></span>`).join("")}</div>` : ""}
         <dl class="command-metrics macro-metrics">${macros.map((name, i) => data.macros[i] === null ? "" : tile(`<i></i>${name}`, format(data.macros[i], "g"), "", `macro-key-${i}`)).join("")}</dl>` : ""}
-      ${renderHeartRate(data, date, now, fullDay)}
+      ${renderHeartRate(data, date, now)}
     </details>` : ""}
   </section>`;
 }

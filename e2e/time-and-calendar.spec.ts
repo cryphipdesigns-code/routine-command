@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTodayHealth } from "./health-panel";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
@@ -10,6 +11,7 @@ test("evaluates bedtime targets across midnight in live edits, reloads, and week
   await page.getByLabel("Bed by", { exact: true }).fill("21:00");
   await expect(page.locator(".signal-target-settings")).toContainText("Bedtime targets cross midnight");
   await page.locator('[data-view="today"]:visible').first().click();
+  await openTodayHealth(page);
   const bed = page.getByLabel("Bedtime", { exact: true });
   const status = page.locator('.signal-entry-card [data-checkin-time="bedTime"]').locator("..").locator(".signal-reading-status");
   await bed.focus();
@@ -21,6 +23,7 @@ test("evaluates bedtime targets across midnight in live edits, reloads, and week
     expect(await original!.evaluate(input => input.isConnected && document.activeElement === input)).toBe(true);
   }
   await page.reload();
+  await openTodayHealth(page);
   await expect(bed).toHaveValue("01:00");
   await expect(status).toHaveText("Outside target");
   await expect(page.locator(".progress-ring span")).toHaveText(progressBefore ?? "");
@@ -50,6 +53,7 @@ test("evaluates bedtime targets across midnight in live edits, reloads, and week
 
 test("keeps time inputs connected and focused across incremental picker changes", async ({ page }) => {
   await page.goto("/");
+  await openTodayHealth(page);
   const wake = page.getByLabel("Wake time", { exact: true });
   await wake.focus();
   const original = await wake.elementHandle();
@@ -82,6 +86,7 @@ test("keeps time inputs connected and focused across incremental picker changes"
 
 test("clears recorded times and targets and restores notification defaults", async ({ page }) => {
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:30");
   await page.getByLabel("Bedtime", { exact: true }).fill("22:45");
   await page.getByRole("button", { name: "Clear Wake time", exact: true }).click();
@@ -106,6 +111,7 @@ test("clears recorded times and targets and restores notification defaults", asy
 
 test("saves native time-reset input events even without a change event", async ({ page }) => {
   await page.goto("/");
+  await openTodayHealth(page);
   const wake = page.getByLabel("Wake time", { exact: true });
   await wake.fill("06:30");
   await wake.evaluate((input: HTMLInputElement) => {
@@ -118,6 +124,7 @@ test("saves native time-reset input events even without a change event", async (
 
 test("finishes a time edit when an action button does not take focus", async ({ page }) => {
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:30");
   const skip = page.getByRole("button", { name: "Skip today: Sunlight", exact: true });
   await skip.evaluate((button) => button.addEventListener("mousedown", (event) => event.preventDefault()));
@@ -129,6 +136,7 @@ test("finishes a time edit when an action button does not take focus", async ({ 
 
 test("preserves keyboard focus when leaving a time field for its Clear button", async ({ page }) => {
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:30");
   const clear = page.getByRole("button", { name: "Clear Wake time", exact: true });
   await clear.focus();
@@ -191,6 +199,7 @@ test("refreshes Today's date on resume and an overnight reopen", async ({ page }
 test("keeps a before-midnight time edit attached to its original day", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-10-06T06:59:30Z") });
   await page.goto("/");
+  await openTodayHealth(page);
   const wake = page.getByLabel("Wake time", { exact: true });
   await wake.fill("06:30");
   await page.clock.fastForward(40_000);

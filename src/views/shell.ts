@@ -10,13 +10,13 @@ import { renderTrends } from "./trends";
 
 const navigation: Array<{ id: ViewId; label: string; kicker: string }> = [
   { id: "today", label: "Today", kicker: "Daily action" },
+  { id: "habits", label: "Habits", kicker: "Your system" },
   { id: "review", label: "Review", kicker: "Week & month" },
   { id: "trends", label: "Trends", kicker: "Patterns" },
-  { id: "habits", label: "Habits", kicker: "Your system" },
   { id: "settings", label: "Settings", kicker: "Preferences" },
 ];
 
-export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = false, fullDay = false, health?: HealthDay, manual = state): string {
+export function renderShell(state: AppState, sync: CloudSyncSnapshot, healthDays: ReadonlyMap<string, HealthDay>, manual = state): string {
   const automaticCompact = state.habits.filter((habit) => !habit.archivedAt).length >= 6;
   return `
     <div class="app-frame ${state.activeView === "today" ? "dashboard-shell" : ""} ${automaticCompact ? "compact-mode" : ""}">
@@ -41,7 +41,7 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = 
           <div class="brand compact"><span class="brand-mark"><i></i><i></i><i></i></span><strong>Routine Command</strong></div>
           <button class="icon-button" data-view="settings" aria-label="Settings">${icon("settings", 20)}</button>
         </header>
-        <div class="view-container">${renderActiveView(state, sync, preview, fullDay, health, manual)}</div>
+        <div class="view-container">${renderActiveView(state, sync, healthDays, manual)}</div>
       </main>
       <nav class="bottom-nav" aria-label="Primary navigation">
         ${navigation
@@ -62,14 +62,14 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, preview = 
   `;
 }
 
-function renderActiveView(state: AppState, sync: CloudSyncSnapshot, preview: boolean, fullDay: boolean, health: HealthDay | undefined, manual: AppState): string {
+function renderActiveView(state: AppState, sync: CloudSyncSnapshot, healthDays: ReadonlyMap<string, HealthDay>, manual: AppState): string {
   switch (state.activeView) {
     case "today":
-      return renderToday(state, preview, fullDay, health, manual);
+      return renderToday(state, healthDays.get(state.selectedDate), manual);
     case "review":
       return renderReview(state);
     case "trends":
-      return renderTrends(state);
+      return renderTrends(state, healthDays);
     case "habits":
       return renderHabits(state);
     case "settings":

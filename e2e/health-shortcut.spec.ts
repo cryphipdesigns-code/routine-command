@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTodayHealth } from "./health-panel";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
@@ -17,6 +18,7 @@ test("imports recent Shortcut readings from Today with one action and skips dupl
     } });
   }, transfer);
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByRole("button", { name: "Connect Apple Health" }).click();
   const health = page.locator(".health-settings");
   await health.getByText("Existing iPhone Shortcut (optional)", { exact: true }).click();
@@ -34,6 +36,7 @@ test("imports recent Shortcut readings from Today with one action and skips dupl
   await sync.click();
   await expect(page.getByText("The clipboard doesn’t contain a Routine Command Health transfer.", { exact: true })).toBeVisible();
   await page.reload();
+  await openTodayHealth(page);
   await expect(sync).toBeVisible();
   await expect(page.locator(".heart-reading")).toContainText("73 bpm");
 });
@@ -59,6 +62,7 @@ test("a Shortcut batch fills daily signals and credits a recorded workout while 
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => transfer } });
   }, payload);
   await page.goto("/");
+  await openTodayHealth(page);
   const wakeInput = page.locator('[data-checkin-time="wakeTime"]');
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
   await expect(page.getByText(/Received sleep, food calories, active calories, resting calories, workouts/)).toBeVisible();
@@ -110,12 +114,14 @@ test("imports a dated calorie total, updates it without double counting, and off
   await expect(status).toHaveText("Synced 1,450 kcal consumed for today.");
 
   await page.locator('[data-view="today"]:visible').first().click();
+  await openTodayHealth(page);
   const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
   await expect(intake).toHaveValue("1450");
   await page.evaluate(() => sessionStorage.setItem("test-clipboard", "RC Calories|2026-12-15|1575"));
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
   await expect(intake).toHaveValue("1575");
   await page.reload();
+  await openTodayHealth(page);
   await expect(intake).toHaveValue("1575");
   await page.getByRole("button", { name: "Next day", exact: true }).click();
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
@@ -131,6 +137,7 @@ test("accepts a plain calorie result while the iPhone clipboard prompt is still 
     }) } });
   });
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
   const input = page.getByRole("textbox", { name: "Paste the result copied by Shortcuts" });
   await expect(input).toBeVisible();
@@ -141,6 +148,7 @@ test("accepts a plain calorie result while the iPhone clipboard prompt is still 
   await expect(page.getByText("Synced 1,450 kcal consumed for today.")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("late-clipboard-reply")));
   await page.reload();
+  await openTodayHealth(page);
   await expect(intake).toHaveValue("1450");
 });
 
@@ -154,6 +162,7 @@ test("previews and imports all eight copied calorie entries instead of the first
     } });
   });
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByRole("button", { name: "Sync Apple Health" }).click();
   const input = page.getByRole("textbox", { name: "Paste the result copied by Shortcuts" });
   await expect(input).toHaveValue("0");
@@ -169,5 +178,6 @@ test("previews and imports all eight copied calorie entries instead of the first
   await expect(page.getByText("Synced 2,125.16 kcal consumed for today.")).toBeVisible();
   await expect(intake).toHaveValue("2125");
   await page.reload();
+  await openTodayHealth(page);
   await expect(intake).toHaveValue("2125");
 });

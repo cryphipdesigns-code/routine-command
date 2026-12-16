@@ -4,8 +4,9 @@ import { addDays, dateRange, dayName, todayKey } from "../domain/dates";
 import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, pageIntro } from "./shared";
 import { renderSignalSummary } from "./signal-summary";
+import { workoutCalories, type HealthDay } from "../domain/health";
 
-export function renderTrends(state: AppState): string {
+export function renderTrends(state: AppState, healthDays: ReadonlyMap<string, HealthDay>): string {
   const habits = activeHabits(state);
   const end = todayKey();
   const start = addDays(end, -29);
@@ -36,23 +37,48 @@ export function renderTrends(state: AppState): string {
         copy: "Use the pattern to adjust the plan—not to judge the day.",
       })}
 
-      <section class="metric-strip trend-metrics">
+      <section class="metric-strip habit-trend-metrics">
         <article><span>Adherence</span><strong>${formatPercent(overall.adherence)}</strong><small>${overall.successful} habits met</small></article>
         <article><span>Perfect days</span><strong>${perfectDays}</strong><small>all scheduled habits</small></article>
-        <article><span>Avg. mood</span><strong>${moodAverage ?? "—"}</strong><small>out of 5</small></article>
-        <article><span>Avg. productivity</span><strong>${productivityAverage ?? "—"}</strong><small>out of 5</small></article>
       </section>
 
       ${habits.length ? renderHabitTrends(state, habits, start, end) : emptyState("Nothing to chart", "Your trends will appear after you add habits.")}
 
-      ${renderSignalSummary(state, start, end, "30-day signal averages")}
+      ${renderObservations(state, habits, start, end)}
 
-      <div class="trend-lower-grid">
-        ${renderCheckinChart(state, start, end)}
-        ${renderObservations(state, habits, start, end)}
-      </div>
+      <details class="section-block trend-health" data-trend-health>
+        <summary><strong>Health &amp; daily signals</strong><small>Last 30 days · not scored</small></summary>
+        <div class="trend-health-content">
+          ${renderAppleHealthTrends(dateRange(start, end).map(date => healthDays.get(date)).filter((day): day is HealthDay => day !== undefined))}
+          ${renderSignalSummary(state, start, end, "30-day signal averages")}
+          ${moodAverage !== null || productivityAverage !== null ? `<div class="metric-strip habit-trend-metrics">
+            ${moodAverage === null ? "" : `<article><span>Avg. mood</span><strong>${moodAverage}</strong><small>out of 5</small></article>`}
+            ${productivityAverage === null ? "" : `<article><span>Avg. productivity</span><strong>${productivityAverage}</strong><small>out of 5</small></article>`}
+          </div>` : ""}
+          ${renderCheckinChart(state, start, end)}
+        </div>
+      </details>
     </div>
   `;
+}
+
+function renderAppleHealthTrends(days: HealthDay[]): string {
+  const sleep = days.flatMap(day => day.sleep === null ? [] : [day.sleep]);
+  const burned = days.flatMap(day => day.partial || day.expended === null ? [] : [day.expended]);
+  const workouts = days.flatMap(day => day.workouts);
+  const workoutEnergy = workouts.flatMap(workout => { const value = workoutCalories(workout); return value === null ? [] : [value]; });
+  if (!sleep.length && !burned.length && !workouts.length) return "";
+  const roundedAvg = (values: number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+  const number = new Intl.NumberFormat();
+  const minutes = sleep.length ? roundedAvg(sleep) : 0;
+  return `<section class="section-block" aria-labelledby="health-trend-heading">
+    <div class="section-heading"><h2 id="health-trend-heading">Apple Health averages</h2></div>
+    <div class="metric-strip health-trend-metrics">
+      ${sleep.length ? `<article><span>Time asleep</span><strong>${Math.floor(minutes / 60)}h ${minutes % 60}m</strong><small>${sleep.length} ${sleep.length === 1 ? "day" : "days"} recorded</small></article>` : ""}
+      ${burned.length ? `<article><span>Calories burned</span><strong>${number.format(roundedAvg(burned))}</strong><small>kcal · ${burned.length} ${burned.length === 1 ? "full day" : "full days"}</small></article>` : ""}
+      ${workouts.length ? `<article><span>Workouts recorded</span><strong>${workouts.length}</strong><small>${workoutEnergy.length ? `${number.format(roundedAvg(workoutEnergy))} kcal avg · ${workoutEnergy.length} with data` : "No calorie readings"}</small></article>` : ""}
+    </div>
+  </section>`;
 }
 
 function renderHabitTrends(state: AppState, habits: Habit[], start: string, end: string): string {

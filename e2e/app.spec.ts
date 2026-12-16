@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTodayHealth } from "./health-panel";
 
 test("records an explicit Build skip with an original challenge and allows recovery", async ({ page }) => {
   await page.goto("/");
@@ -93,7 +94,7 @@ test("shifts an alcohol allowance from Sat/Sun to Sun/Mon and fits mobile", asyn
 
 test("logs a habit immediately and preserves it after reload", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Scheduled today" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Habits & Avoids" })).toBeVisible();
   await page.getByRole("button", { name: "Complete Sunlight" }).click();
   await expect(page.locator(".progress-ring strong")).toHaveText("1");
   await expect(page.locator('[data-habit-card-id="habit-sunlight"]')).toHaveClass(/just-completed/);
@@ -271,6 +272,7 @@ test("keeps 15 min Read as yes/no and retains daily signals", async ({ page }) =
   await page.locator('[data-view="today"]:visible').first().click();
   await expect(page.getByRole("button", { name: "Complete 15 min Read", exact: true })).toBeVisible();
 
+  await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:30");
   await page.getByLabel("Wake time", { exact: true }).dispatchEvent("change");
   await page.getByLabel("Bedtime", { exact: true }).fill("22:45");
@@ -296,6 +298,7 @@ test("applies optional signal targets without changing habit progress", async ({
   await page.getByLabel("Bed by", { exact: true }).dispatchEvent("change");
 
   await page.locator('[data-view="today"]:visible').first().click();
+  await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:15");
   await page.getByLabel("Wake time", { exact: true }).dispatchEvent("change");
   await page.getByLabel("Bedtime", { exact: true }).fill("23:15");

@@ -124,30 +124,15 @@ limits each cloud record to its authenticated owner. Authentication sessions use
 first-party cookies so supported iPhones retain sign-in when the app is added to
 the Home Screen.
 
-## Operating level
+## Daily check-ins
 
-**Earn the lift. Don’t borrow the high.** A Build occurrence dips first and lifts
-later. A recorded Avoid occurrence has the opposite sign. Successfully staying
-clear adds no occurrence. The displayed level sums timestamped behavior effects
-and can carry across midnight. The dashed line projects the remaining effects of
-already recorded behavior. The chart keeps a fixed ±40 point axis. The reported
-value includes any effect beyond the chart limits.
+Today starts with daily progress and the Habits & Avoids checklist. Use **Go to
+Avoids** to jump straight to that group. Health readings and optional daily
+signals are available in a collapsed section on Today and summarized after
+adherence in Trends. Missing health readings do not count against adherence.
 
-In **Habits → Edit → Operating-level curve**, adjust the immediate magnitude,
-immediate duration, gap, delayed duration, and decay. In each phase, with
-elapsed fraction `u`, the magnitude is `peak × (1 − u)^decay`. Its area is
-`peak × duration / (decay + 1)`. The delayed peak is therefore
-`immediate peak × immediate duration / delayed duration` for equal opposing
-areas. The initial 12-point curve decays over 35 minutes, waits 15 minutes, and
-has a 300-minute delayed phase (exponent 1.5). These are provisional defaults.
-
-Current-day Build completions, Avoid slips, and positive numeric entries gain an
-occurrence at the time of logging. **Log behavior** adds repeat or backdated
-occurrences without changing the daily check-in. Edit an occurrence on the
-timeline to correct time, intensity or recorded duration. Intensity scales both
-phases. Recorded session duration is context. Each occurrence stores its own curve
-version, timestamp, time zone and offset. Existing date-based records without
-confirmed occurrence times continue to count toward adherence.
+The Operating Level experiment is hidden. Existing timed occurrences and curve
+settings are preserved in backups and sync; they do not affect adherence.
 
 ## Apple Health import
 

@@ -8,11 +8,9 @@ import { localHealthTime, workoutCalories, workoutName, type HealthDay, type Hea
 import { escapeHtml, formatPercent, icon } from "../ui";
 import { activeHabits, emptyState, statusText } from "./shared";
 import { renderTimeField, renderTimeReset } from "./time-fields";
-import { dashboardPreview } from "../data/dashboard-preview";
-import { renderHealthDay, renderShortcutPasteForm } from "./health";
-import { dashboardTimeline, renderOccurrences, renderOperatingHero } from "./operating";
+import { renderShortcutPasteForm } from "./health";
 
-export function renderToday(state: AppState, preview = false, fullDay = false, health?: HealthDay, manual = state): string {
+export function renderToday(state: AppState, health?: HealthDay, manual = state): string {
   const habits = activeHabits(state);
   const evaluations = habits.map((habit) => ({
     habit,
@@ -35,46 +33,29 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
   const secured = day.secured && !isFuture(state.selectedDate);
   const progressTitle = secured ? "Day secured"
     : !day.total ? "No required habits today"
-    : day.buildRemaining ? `${day.buildRemaining} Build ${day.buildRemaining === 1 ? "action" : "actions"} left`
+    : day.buildRemaining ? `${day.buildRemaining} ${day.buildRemaining === 1 ? "habit" : "habits"} left`
     : day.buildTotal ? "Actions complete" : "Protect your day";
   const progressCopy = secured ? "Ring closed. Boxes checked. A day well done."
     : day.avoidUnconfirmed ? `${day.avoidUnconfirmed} Avoid ${day.avoidUnconfirmed === 1 ? "habit to confirm" : "habits to confirm"} at day’s end. Not counted in your action badge.`
     : day.avoidOffTarget ? "Avoid result recorded honestly. A slip is not a secured day; the next choice still counts."
     : scheduled.length ? "Optional habits and Daily Signals never block a secured day." : "No habits are scheduled for this day.";
-  const example = preview ? dashboardPreview(state.selectedDate) : null;
-  const now = example?.now ?? Date.now();
-  const displayed = example ? { ...state, occurrences: example.occurrences } : state;
-  const range = dashboardTimeline(state.selectedDate, now, fullDay);
+  const hasAvoids = scheduled.some(({ evaluation }) => evaluation.rule?.direction === "avoid");
 
   return `
     <div class="view-stack today-view command-today">
-     <div class="command-sheet">
+     <div class="command-sheet checkin-header">
       <header class="command-date-header">
         <h1>${isToday(state.selectedDate) ? "Today" : escapeHtml(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(parseDateKey(state.selectedDate)))}</h1>
-        ${preview ? '<span class="command-status">Simulated data</span>' : `<button class="command-status" data-action="health-header" data-health-header>${icon("refreshCw", 16)}<span data-health-status>Connect Apple Health</span></button>`}
       </header>
-      ${preview ? "" : `<div data-health-sync-result>
-        <p class="health-message" role="status"></p>
-        <div data-health-sync-help hidden>${renderShortcutPasteForm()}</div>
-      </div>`}
       <div class="command-shortcuts">
         <div class="command-date-controls" aria-label="Choose date">
           <button class="icon-button" data-action="shift-selected-date" data-amount="-1" aria-label="Previous day">${icon("chevronLeft", 15)}</button>
           <button class="date-toolbar-label" data-action="selected-date-today" aria-label="Jump to today"><strong class="chart-sr-only">${escapeHtml(formatDayHeading(state.selectedDate))}</strong><span aria-hidden="true">${escapeHtml(new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(parseDateKey(state.selectedDate)))}</span></button>
           <button class="icon-button" data-action="shift-selected-date" data-amount="1" aria-label="Next day">${icon("chevronRight", 15)}</button>
         </div>
-        ${preview ? '<button class="command-text-button" data-action="toggle-preview">Exit preview</button>' : `<div class="command-actions">
-          <button class="command-text-button" data-action="add-occurrence" ${habits.length && !isFuture(state.selectedDate) ? "" : "disabled"}>${icon("plus", 15)} Log behavior</button>
-          <button class="command-text-button" data-action="jump-checklist">Check in</button>
-        </div>`}
+        ${hasAvoids ? `<button class="command-text-button" data-action="review-avoid">${icon("shield", 15)} Go to Avoids</button>` : ""}
       </div>
-      <div class="command-health" ${preview ? "" : "data-health-panel"}>${preview ? renderHealthDay(example?.samples ?? [], state.selectedDate, now, fullDay, true) : ""}</div>
-      <section class="operating-hero" data-operating-hero data-daytime="${range.daytime}" aria-labelledby="operating-title">${renderOperatingHero(displayed, now, preview, fullDay)}</section>
-      ${renderOccurrences(displayed, now, preview)}
-      <footer class="command-motto"><strong>Earn the lift. Don’t borrow the high.</strong>
-      ${preview ? "<p>Illustrative preview · Simulated data</p>" : '<button class="command-text-button" data-action="toggle-preview">Preview</button>'}</footer>
      </div>
-      ${preview ? "</div>" : `
 
       <section class="daily-progress surface ${secured ? "is-secured" : ""}" aria-labelledby="dayProgressTitle">
         <div class="progress-ring" style="--progress: ${Math.round(progress * 360)}deg" role="progressbar" aria-label="Required habits confirmed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}">
@@ -85,7 +66,7 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
           <h2 id="dayProgressTitle" tabindex="-1">${progressTitle}</h2>
           <p class="day-progress-message">${progressCopy}</p>
           <div class="day-progress-tallies">
-            ${day.buildTotal ? `<span class="${day.buildRemaining ? "" : "is-done"}">${icon(day.buildRemaining ? "plus" : "check", 14)} ${day.buildCompleted}/${day.buildTotal} Build done</span>` : ""}
+            ${day.buildTotal ? `<span class="${day.buildRemaining ? "" : "is-done"}">${icon(day.buildRemaining ? "plus" : "check", 14)} ${day.buildCompleted}/${day.buildTotal} habits done</span>` : ""}
             ${day.avoidTotal ? `<span class="${day.avoidCompleted === day.avoidTotal ? "is-done" : ""}">${icon("shield", 14)} ${day.avoidCompleted}/${day.avoidTotal} Avoid held</span>` : ""}
           </div>
           ${secured ? `<button class="day-receipt-button" data-action="day-receipt">View day receipt ${icon("chevronRight", 15)}</button>`
@@ -95,7 +76,7 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
 
       <section class="section-block" id="scheduled-checklist">
         <div class="section-heading">
-          <div><p class="eyebrow">Daily check-ins</p><h2 id="scheduled-title" tabindex="-1">Scheduled today</h2></div>
+          <h2 id="scheduled-title">Habits &amp; Avoids</h2>
           <span class="section-count">${scheduled.length}</span>
         </div>
         <div class="habit-checklist">
@@ -114,8 +95,6 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
 
       ${isToday(state.selectedDate) ? renderMomentum(state) : ""}
 
-      ${renderSignals(state, manual.checkins.find(item => item.localDate === state.selectedDate))}
-
       ${
         normalResting.length
           ? `<details class="surface resting-panel">
@@ -127,10 +106,23 @@ export function renderToday(state: AppState, preview = false, fullDay = false, h
           : ""
       }
 
+      <details class="surface today-health" data-today-health>
+        <summary><span>${icon("heart", 17)} Health &amp; daily signals</span><small>Optional</small></summary>
+        <div class="today-health-content">
+          <button class="command-status" data-action="health-header" data-health-header>${icon("refreshCw", 16)}<span data-health-status>Connect Apple Health</span></button>
+          <div data-health-sync-result>
+            <p class="health-message" role="status"></p>
+            <div data-health-sync-help hidden>${renderShortcutPasteForm()}</div>
+          </div>
+          <div class="command-health" data-health-panel></div>
+          ${renderSignals(state, manual.checkins.find(item => item.localDate === state.selectedDate))}
+        </div>
+      </details>
+
       ${habits.length ? `<footer class="today-plan-footer">
         <button class="secondary-button" data-action="day-exception">${icon("today", 18)} Exceptions</button>
       </footer>` : ""}
-    </div>`}
+    </div>
   `;
 }
 
@@ -148,7 +140,7 @@ function renderTodayHabitGroups(
       return `
         <div class="habit-group" data-habit-group="${direction}">
           <div class="habit-group-heading" ${direction === "avoid" ? 'id="avoidCheckinHeading" tabindex="-1"' : ""}>
-            <span>${icon(direction === "build" ? "plus" : "shield", 16)} ${direction === "build" ? "Build" : "Avoid"}</span>
+            <span>${icon(direction === "build" ? "plus" : "shield", 16)} ${direction === "build" ? "Habits" : "Avoids"}</span>
             <small>${directionItems.length}</small>
           </div>
           ${direction === "avoid" ? '<p class="avoid-checkin-note">Confirm at day’s end. These protect the day, but do not add to your action badge.</p>' : ""}

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { BlobWriter, TextReader, ZipWriter } from "@zip.js/zip.js";
+import { openTodayHealth } from "./health-panel";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
@@ -32,6 +33,7 @@ async function healthZip(xml: Buffer, entry = "apple_health_export/export.xml"):
 test("imports the original Apple Health ZIP and uses correctly dated data in Daily Signals", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-15T17:30:00Z"));
   await page.goto("/");
+  await openTodayHealth(page);
   await page.getByRole("button", { name: "Connect Apple Health" }).click();
   const health = page.locator(".health-settings");
   const status = health.getByRole("status");
@@ -76,6 +78,7 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
   await expect(status).toHaveText("Added 0 samples. 10 already stored.");
 
   await page.locator('[data-view="today"]:visible').first().click();
+  await openTodayHealth(page);
   const intake = page.getByRole("spinbutton", { name: "Calories consumed" });
   await expect(intake).toHaveValue("416");
   await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
@@ -100,6 +103,7 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
   await expect(page.locator(".nutrition-panel")).toHaveCount(0);
   await page.getByRole("button", { name: "Jump to today", exact: true }).click();
   await page.reload();
+  await openTodayHealth(page);
   await expect(intake).toHaveValue("416");
   await page.getByRole("button", { name: "Manage Apple Health" }).click();
   await expect(health.getByRole("button", { name: "Import Apple Health export" })).toBeVisible();
@@ -140,6 +144,7 @@ test("imports, reviews, and restores local Apple Health samples independently of
   await expect(fileStatus).toContainText("Choose a valid export.xml");
 
   await today.click();
+  await openTodayHealth(page);
   const panel = page.locator(".today-view [data-health-panel]");
   await expect(panel).toContainText("80 bpm");
   await expect(panel).not.toContainText("99 bpm");
