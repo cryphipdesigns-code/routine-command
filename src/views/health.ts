@@ -20,6 +20,7 @@ export function renderHealthConnection(state: { signedIn: boolean; paired: boole
   return `<details data-health-connection ${state.paired || state.link || state.message ? "open" : ""}>
     <summary>Automatic sync · free with PulsHealth</summary>
     <p class="settings-note">Install <a href="https://apps.apple.com/us/app/pulshealth/id6757657354" target="_blank" rel="noopener noreferrer">PulsHealth</a> on your iPhone and pair from here. In PulsHealth, under <strong>Raw Samples → Edit</strong>, select <strong>Sleep Stages, Dietary Energy, Active Energy, Resting Energy, and Workouts</strong>. Tap <strong>Apply &amp; Start Sync</strong>. No PulsHealth account or subscription needed.</p>
+    <p class="settings-note">To try <strong>Heart Rate</strong> with the five free slots, select it in place of <strong>Resting Energy</strong>. Total and net calories need resting energy. Find synced readings on <strong>Today → Health &amp; daily signals → More health data</strong>. All six types can sync together on PulsHealth Pro.</p>
     <p class="settings-note">Pairing sends those readings to your private Routine Command account. Only recent readings are used. Disconnect to remove the server copy; ZIP imports stay on your device.</p>
     ${state.signedIn ? `<div class="button-stack">
       ${state.link ? `<a class="primary-button" href="${escapeHtml(state.link)}">Open pairing in PulsHealth</a>` : `<button class="secondary-button" data-action="pair-health" ${state.busy ? "disabled" : ""}>${button}</button>`}

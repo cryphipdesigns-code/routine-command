@@ -1093,10 +1093,10 @@ export class TrackerApp {
       let samples = local;
       const received = this.healthConnection?.lastReceived;
       if (received && first && last) {
-        const key = JSON.stringify([this.healthCloudUser, received, first, last]);
+        const key = JSON.stringify([this.healthCloudUser, received, first, last, date]);
         try {
           if (this.healthCloudCache?.key !== key) {
-            const cloud = await this.cloudSync.healthReadings(first, last, received);
+            const cloud = await this.cloudSync.healthReadings(first, last, received, date);
             if (context !== this.renderedContext || request !== this.healthPanelRequest) return;
             this.healthCloudCache = { key, samples: cloud };
           }

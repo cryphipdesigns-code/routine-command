@@ -19,25 +19,28 @@ const payload = (lines: object[], gzip = false) => {
 describe("PulsHealth Sync v1", () => {
   it("consumes a compressed phone batch, persists only needed fields, and drives the existing dashboard", async () => {
     const carbs = sample(6, metric.carbs, at("08:00"), at("08:00"), { kind: "quantity", unit: "g", value: 2 });
-    const { rows, deleted } = await readPulsBatch(payload([header(6, { deletionCount: 1, routeCount: 1, profileCount: 1 }),
+    const { rows, deleted } = await readPulsBatch(payload([header(7, { deletionCount: 2, routeCount: 1, profileCount: 1 }),
       sample(1, metric.sleep, at("22:30", "2026-12-14"), at("06:15"), { kind: "category", category: 3 }),
       sample(2, metric.intake, at("08:00"), at("08:00"), { kind: "quantity", value: 650, unit: "kcal", metadata: { private: true } }),
       sample(3, metric.active, at("06:30"), at("09:15"), { kind: "quantity", value: 400, unit: "kcal" }),
       sample(4, metric.resting, at("00:00"), at("09:15"), { kind: "quantity", value: 610, unit: "kcal" }),
       sample(5, metric.workout, at("07:15"), at("07:50"), { kind: "workout", workout: { activityType: "running", duration: 2100, statisticsDetail: { [metric.active]: { sum: 300 } } } }),
       carbs,
+      sample(7, metric.heart, at("07:22"), at("07:23"), { kind: "quantity", value: 132, unit: "count/min" }),
       { deleted: { uuid: id(9), type: metric.intake } },
+      { deleted: { uuid: id(10), type: metric.heart } },
       { route: { workoutUUID: id(5), points: [{ lat: 10, lon: 12 }] } },
       { profile: { biologicalSex: "not retained" } },
     ], true));
-    expect(rows).toHaveLength(5);
-    expect(deleted).toEqual([id(9).toLowerCase()]);
+    expect(rows).toHaveLength(6);
+    expect(deleted).toEqual([id(9).toLowerCase(), id(10).toLowerCase()]);
     expect(JSON.stringify(rows)).not.toMatch(/private|points|biologicalSex/);
     const now = at("09:30");
     const samples = rows.map(row => makeHealthSample(row.reading, [], now.toISOString())!);
     const localDuplicate = makeHealthSample({ ...rows[1]!.reading, uuid: "" }, [], now.toISOString())!;
     const data = summarizeHealthDay(combineHealthReadings([localDuplicate], samples), day, +now);
     expect(data).toMatchObject({ sleep: 465, sleepStart: +at("22:30", "2026-12-14"), wakeTime: +at("06:15"), intake: 650, expended: 1010, balance: -360, exercise: 35 });
+    expect(data.latest).toMatchObject({ start: +at("07:22"), end: +at("07:23"), value: 132 });
     expect(workoutCalories(data.workouts[0]!)).toBe(300);
   });
 

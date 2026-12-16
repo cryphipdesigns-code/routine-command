@@ -1,8 +1,9 @@
-// Puls Sync v1. Retain only the five reading types the Routine Command user
-// pairs to sync; never persist GPS routes, profiles, or arbitrary metadata.
+// Puls Sync v1. Store the selected reading types supported by Routine Command.
+// GPS routes, profiles, and arbitrary metadata are discarded.
 export const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const quantity = "HKQuantityTypeIdentifier";
 const active = quantity + "ActiveEnergyBurned";
+const heart = quantity + "HeartRate";
 const workout = "HKWorkoutTypeIdentifier";
 const sleep = "HKCategoryTypeIdentifierSleepAnalysis";
 const calories = new Set([active, quantity + "BasalEnergyBurned", quantity + "DietaryEnergyConsumed"]);
@@ -30,7 +31,7 @@ async function batchText(request: Request) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.length;
-      if (bytes > 12 * 1024 * 1024) throw new BatchError(413, "Batch too large; select only the five Routine Command readings");
+      if (bytes > 12 * 1024 * 1024) throw new BatchError(413, "Batch too large; select only the Routine Command readings");
       chunks.push(decoder.decode(value, { stream: true }));
     }
     chunks.push(decoder.decode());
@@ -74,7 +75,7 @@ export async function readPulsBatch(request: Request) {
         if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(raw).length !== 1) throw new BatchError(400, "Invalid batch record order");
         if (group === 1) {
           if (typeof entry.uuid !== "string" || !uuid.test(entry.uuid) || typeof entry.type !== "string") throw new BatchError(400, "Invalid sample deletion");
-          if (calories.has(entry.type) || entry.type === sleep || entry.type === workout) deleted.push(entry.uuid.toLowerCase());
+          if (calories.has(entry.type) || entry.type === heart || entry.type === sleep || entry.type === workout) deleted.push(entry.uuid.toLowerCase());
         }
         continue;
       }
@@ -87,9 +88,10 @@ export async function readPulsBatch(request: Request) {
       }
       const attributes: Record<string, string> = { type, uuid: id.toLowerCase(), startDate: start, endDate: end,
         sourceName: label(raw.sourceName) || label(raw.sourceBundleID) || "Apple Health", device: label(raw.device) };
-      if (calories.has(type) && kind === "quantity" && validNumber(raw.value) && raw.unit === "kcal") {
+      const unit = calories.has(type) ? "kcal" : type === heart ? "count/min" : null;
+      if (unit && kind === "quantity" && validNumber(raw.value) && raw.unit === unit) {
         attributes.value = String(raw.value);
-        attributes.unit = "kcal";
+        attributes.unit = unit;
       } else if (type === sleep && kind === "category" && start < end && typeof raw.category === "number" && sleepStages[raw.category]) {
         attributes.value = "HKCategoryValueSleepAnalysis" + sleepStages[raw.category];
       } else if (type === workout && kind === "workout" && start < end) {

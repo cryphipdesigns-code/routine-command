@@ -3,7 +3,7 @@ import type { TrackerStore } from "../state/store";
 import type { AppState } from "../types";
 import { CookieAuthStorage } from "./cookie-auth-storage";
 import { appDirectoryUrl } from "./app-location";
-import { makeHealthSample, type HealthSample } from "../domain/health";
+import { makeHealthSample, metric, type HealthSample } from "../domain/health";
 import { dayTimeline, hour } from "../domain/operating";
 
 export type SyncPhase =
@@ -205,16 +205,23 @@ export class CloudSyncController {
     return data ? { lastReceived: data.last_received } : null;
   }
 
-  async healthReadings(from: string, through: string, importedAt: string): Promise<HealthSample[]> {
+  async healthReadings(from: string, through: string, importedAt: string, heartDate: string | null): Promise<HealthSample[]> {
     const user = this.signedInUser;
     if (!this.client || !user) return [];
     const first = new Date(dayTimeline(from).start - 48 * hour).toISOString();
     const last = new Date(dayTimeline(through).end).toISOString();
+    // The selected day uses minute heart-rate samples. Review and Trends only
+    // need the other metrics, even for users with a month of heart rate synced.
+    const otherMetrics = `reading->>type.neq.${metric.heart}`;
+    const heartDay = heartDate ? dayTimeline(heartDate) : null;
+    const metrics = heartDay
+      ? `${otherMetrics},and(starts_at.gte.${new Date(heartDay.start).toISOString()},starts_at.lt.${new Date(heartDay.end).toISOString()})`
+      : otherMetrics;
     const samples: HealthSample[] = [];
     for (let cursor = 0; cursor < 30_000; cursor += 1000) {
       if (user !== this.signedInUser) return [];
       const { data, error } = await this.client.from("routine_health_samples").select("reading")
-        .eq("user_id", user).eq("deleted", false).gte("starts_at", first).lt("starts_at", last)
+        .eq("user_id", user).eq("deleted", false).gte("starts_at", first).lt("starts_at", last).or(metrics)
         .order("starts_at").order("sample_id").range(cursor, cursor + 999);
       if (error) throw error;
       for (const row of data) {

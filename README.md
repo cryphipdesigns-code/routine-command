@@ -147,9 +147,12 @@ Energy and Workouts. Tap **Apply & Start Sync**. Routine Command checks for new
 readings on open and while visible;
 the Apple Health button on Today can also check immediately. iOS decides when
 background uploads run, so they may not be immediate. The free plan backfills
-up to 30 days and supports these five types.
+up to 30 days and supports five types at a time. To try **Heart Rate** on the
+free plan, replace **Resting Energy** with it. Total and net calories need
+resting energy. Heart rate appears under **Today → Health & daily signals →
+More health data**. PulsHealth Pro allows all six types together.
 
-The sync bridge accepts only these five kinds of samples. It does not keep GPS
+The sync bridge accepts only these six kinds of samples. It does not keep GPS
 routes, app profiles, or extra sample metadata. Recent readings are private to
 the signed-in Routine Command account; old readings are removed on subsequent
 uploads. Disconnecting revokes the pairing link and deletes all of its server
