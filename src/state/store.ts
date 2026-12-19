@@ -71,7 +71,7 @@ export class TrackerStore {
   }
 
   setReviewMode(reviewMode: ReviewMode): void {
-    this.update({ ...this.state, reviewMode });
+    this.update({ ...this.state, reviewMode, activeView: "review" });
   }
 
   setBooleanLog(habitId: string, localDate: string, value: boolean): void {

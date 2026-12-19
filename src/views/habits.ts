@@ -69,6 +69,7 @@ function renderHabitManagerCard(state: AppState, habit: AppState["habits"][numbe
     <div><div class="habit-name-line"><h3>${escapeHtml(habit.name)}</h3>${habit.direction === "avoid" ? '<span class="direction-badge">Avoid</span>' : ""}${habit.optional ? '<span class="optional-badge">Optional</span>' : ""}</div><p>${escapeHtml(habitMeta(state, habit))}</p></div>
     <div class="habit-actions">
       <button class="icon-button" data-action="edit-habit" data-habit-id="${habit.id}" aria-label="Edit ${escapeHtml(habit.name)}">${icon("edit", 18)}</button>
+      <button class="icon-button" data-action="day-exception" data-habit-id="${habit.id}" aria-label="Schedule changes for ${escapeHtml(habit.name)}" title="Schedule changes">${icon("today", 18)}</button>
       <button class="icon-button" data-action="archive-habit" data-habit-id="${habit.id}" aria-label="Archive ${escapeHtml(habit.name)}">${icon("archive", 18)}</button>
     </div>
   </article>`;

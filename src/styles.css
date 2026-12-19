@@ -1535,7 +1535,7 @@ h3 {
   .sync-form { grid-template-columns: 1fr; }
   .sync-code-form { grid-template-columns: 1fr; }
   .danger-button { width: 100%; }
-  .bottom-nav { position: fixed; right: 0; bottom: 0; left: 0; z-index: 70; display: grid; grid-template-columns: repeat(4, 1fr); min-height: calc(61px + env(safe-area-inset-bottom)); padding: 6px 9px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid rgba(255, 255, 255, 0.82); border-radius: 20px 20px 0 0; background: rgba(250, 252, 254, 0.96); box-shadow: 0 -8px 32px rgba(21, 32, 48, 0.12); backdrop-filter: blur(20px); }
+  .bottom-nav { position: fixed; right: 0; bottom: 0; left: 0; z-index: 70; display: grid; grid-template-columns: repeat(3, 1fr); min-height: calc(61px + env(safe-area-inset-bottom)); padding: 6px 9px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid rgba(255, 255, 255, 0.82); border-radius: 20px 20px 0 0; background: rgba(250, 252, 254, 0.96); box-shadow: 0 -8px 32px rgba(21, 32, 48, 0.12); backdrop-filter: blur(20px); }
   .bottom-nav button { display: grid; place-items: center; gap: 2px; border-radius: 14px; color: var(--muted); font-size: 0.62rem; font-weight: 700; background: transparent; }
   .bottom-nav button.active { color: var(--accent); background: var(--accent-soft); }
   .bottom-nav button svg { width: 19px; height: 19px; }

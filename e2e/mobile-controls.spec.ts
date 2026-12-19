@@ -1,17 +1,27 @@
 import { expect, test } from "@playwright/test";
 
-test("keeps Exceptions at the bottom of Today and opens the same editor", async ({ page }) => {
+test("fits the six check-ins above the tab bar and keeps plan changes in one menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
   await page.goto("/");
-  const exceptions = page.getByRole("button", { name: "Exceptions", exact: true });
-  await expect(page.locator('.page-intro [data-action="day-exception"]')).toHaveCount(0);
-  await expect(page.locator(".today-view > :last-child")).toHaveClass("today-plan-footer");
-  await expect(page.locator(".today-plan-footer").getByRole("button", { name: "Exceptions", exact: true })).toHaveCount(1);
-  await exceptions.click();
-  await expect(page.getByLabel("Exception date", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save exception", exact: true })).toBeVisible();
+  const actions = page.locator('[data-habit-group="build"] .completion-button');
+  await expect(actions).toHaveCount(6);
+  expect(await actions.evaluateAll(elements => {
+    const nav = document.querySelector(".bottom-nav")!.getBoundingClientRect();
+    const bottom = nav.height ? nav.top : innerHeight;
+    return elements.every(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.top >= 0 && bounds.bottom <= bottom && bounds.width >= 44 && bounds.height >= 44;
+    });
+  })).toBe(true);
+  await expect(page.locator('.today-view [data-action="day-exception"]')).toHaveCount(0);
+  await page.getByLabel(/^Day options/).click();
+  await page.getByRole("button", { name: "Adjust today’s plan", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Adjust day plan", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Excuse for this day", exact: true })).toBeVisible();
 });
 
-test("matches Avoid and Build circle sizes before and after recording results", async ({ page }) => {
+test("keeps labeled Avoid targets tappable on a narrow phone in every result state", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 660 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await page.locator('[data-view="habits"]:visible').first().click();
@@ -20,26 +30,19 @@ test("matches Avoid and Build circle sizes before and after recording results", 
   await page.getByRole("radio", { name: /Avoid/ }).check();
   await page.locator("#habitForm").getByRole("button", { name: "Add habit", exact: true }).click();
   await page.locator('[data-view="today"]:visible').first().click();
+  await page.locator('[data-today-disclosure="avoids"] > summary').click();
   const card = page.locator(".habit-check", { hasText: "No alcohol" });
-  const checkSizes = async () => {
-    const build = await page.locator('[data-habit-card-id="habit-sunlight"] .completion-button').boundingBox();
-    const expected = { width: build!.width, height: build!.height };
-    expect(expected.width).toBeGreaterThanOrEqual(44);
-    // A completion pulse briefly scales the check; compare after it settles.
-    await expect.poll(() => card.locator(".avoid-actions > button").evaluateAll(elements => elements.map(element => {
+  const checkSizes = async () => expect(await card.locator(".avoid-actions > button").evaluateAll(elements =>
+    elements.length === 2 && elements.every(element => {
       const { width, height } = element.getBoundingClientRect();
-      return { width, height };
-    }))).toEqual([expected, expected]);
-  };
+      return width >= 44 && height >= 44;
+    }))).toBe(true);
   await checkSizes();
-  await card.getByRole("button", { name: "Stayed clear: No alcohol", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Undo stayed clear: No alcohol", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await card.getByRole("button", { name: "Held: No alcohol", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Undo held: No alcohol", exact: true })).toHaveAttribute("aria-pressed", "true");
   await checkSizes();
-  await card.getByRole("button", { name: "Log slip: No alcohol", exact: true }).click();
+  await card.getByRole("button", { name: "Slipped: No alcohol", exact: true }).click();
   await expect(card.getByRole("button", { name: "Undo slip: No alcohol", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Dismiss challenge" }).click();
-  await checkSizes();
-  await page.setViewportSize({ width: 320, height: 720 });
   await checkSizes();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

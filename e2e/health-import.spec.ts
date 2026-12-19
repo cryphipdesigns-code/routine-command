@@ -101,6 +101,7 @@ test("imports the original Apple Health ZIP and uses correctly dated data in Dai
   await expect(earlierWorkout).toContainText("Walking");
   await expect(earlierWorkout).toContainText("25 min · 115 kcal");
   await expect(page.locator(".nutrition-panel")).toHaveCount(0);
+  await page.getByLabel(/^Day options/).click();
   await page.getByRole("button", { name: "Jump to today", exact: true }).click();
   await page.reload();
   await openTodayHealth(page);

@@ -6,18 +6,17 @@ import { evaluateHabitDay, ruleForDate } from "./domain/compliance";
 import { addDays, dateRange, dayName, endOfMonth, endOfWeek, formatShortDate, parseDateKey, startOfMonth, startOfWeek, toDateKey, todayKey } from "./domain/dates";
 import { combineHealthReadings, metric, parseAppleHealthExport, parseHealthJson, parseShortcutCalorieTotal, plainShortcutCalories, summarizeHealthDay, type HealthDay, type HealthSample } from "./domain/health";
 import { withHealthCheckins } from "./domain/health-checkins";
-import { buildAccountabilityNotice, defaultNotifications, type AccountabilityNotice } from "./domain/notifications";
+import { defaultNotifications } from "./domain/notifications";
 import { timeSignalStatus } from "./domain/signals";
 import {
   isDaySecured,
   isRecoveryCompletion,
-  momentumSummary,
   remainingRequiredToday,
 } from "./domain/momentum";
 import { TrackerStore } from "./state/store";
 import { escapeHtml, icon } from "./ui";
 import { renderCloudSync } from "./views/settings";
-import { exceptionScheduleText, renderExceptionModal } from "./views/exceptions";
+import { adjustableHabits, exceptionScheduleText, renderDayPlanModal, renderExceptionModal } from "./views/exceptions";
 import { renderDayReceipt } from "./views/day-receipt";
 import { renderHealthConnection, renderHealthDay, renderHealthSettings, renderHealthStatus } from "./views/health";
 import { renderShell, renderSyncStatus } from "./views/shell";
@@ -91,7 +90,7 @@ const HABIT_ICON_NAMES: Record<string, string> = {
 
 export class TrackerApp {
   private modalHabitId: string | null = null;
-  private exceptionContext: { habitId: string; localDate: string } | null = null;
+  private exceptionContext: { habitId: string; localDate: string; mode: "day" | "schedule" } | null = null;
   private pullStartY: number | null = null;
   private pullDistance = 0;
   private isRefreshing = false;
@@ -184,10 +183,14 @@ export class TrackerApp {
     this.root.addEventListener("keydown", (event) => {
       if (this.root.querySelector(".day-secured-celebration")) {
         if (event.key === "Escape") { event.preventDefault(); this.dismissDayReceipt(); }
-        if (event.key === "Tab") { event.preventDefault(); this.root.querySelector<HTMLButtonElement>('[data-action="dismiss-day-receipt"]')?.focus(); }
+        if (event.key === "Tab") { event.preventDefault(); this.root.querySelector<HTMLButtonElement>('button[data-action="dismiss-day-receipt"]')?.focus(); }
         return;
       }
-      if (event.key === "Escape") this.closeModal();
+      if (event.key === "Escape") {
+        const menu = this.root.querySelector<HTMLDetailsElement>(".today-date-menu[open]");
+        if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
+        else this.closeModal();
+      }
       if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "time") event.target.blur();
     });
     window.addEventListener("online", () => this.updateOnlineStatus());
@@ -232,6 +235,8 @@ export class TrackerApp {
     const effects = sameContext
       ? ["celebrationRoot", "toastRoot"].map(id => this.root.querySelector<HTMLElement>(`#${id}`)).filter((element): element is HTMLElement => Boolean(element))
       : [];
+    const todayDisclosures = new Map(sameContext ? Array.from(this.root.querySelectorAll<HTMLDetailsElement>("[data-today-disclosure]"))
+      .map(details => [details.dataset.todayDisclosure, details.open]) : []);
     const healthPanel = sameContext && this.root.querySelector<HTMLElement>("[data-health-panel]");
     const healthHelp = sameContext && this.root.querySelector<HTMLElement>("[data-health-sync-result]");
     this.todayHealthOpen = this.root.querySelector<HTMLDetailsElement>("[data-today-health]")?.open ?? this.todayHealthOpen;
@@ -246,6 +251,9 @@ export class TrackerApp {
     const trendHealth = this.root.querySelector<HTMLDetailsElement>("[data-trend-health]");
     if (todayHealth) todayHealth.open = this.todayHealthOpen;
     if (trendHealth) trendHealth.open = this.trendHealthOpen;
+    this.root.querySelectorAll<HTMLDetailsElement>("[data-today-disclosure]").forEach(details => {
+      details.open = todayDisclosures.get(details.dataset.todayDisclosure) ?? details.open;
+    });
     this.updateHealthStatus();
     this.syncDayReceipt();
     openExerciseDetails.forEach((habitId) => {
@@ -286,6 +294,8 @@ export class TrackerApp {
 
   private handleClick(event: Event): void {
     const target = event.target as HTMLElement;
+    const dateMenu = this.root.querySelector<HTMLDetailsElement>(".today-date-menu[open]");
+    if (dateMenu && (!dateMenu.contains(target) || target.closest("button"))) dateMenu.open = false;
     const viewButton = target.closest<HTMLElement>("[data-view]");
     if (viewButton?.dataset.view) {
       this.modalHabitId = null;
@@ -358,12 +368,6 @@ export class TrackerApp {
       case "dismiss-day-receipt":
         this.dismissDayReceipt();
         break;
-      case "review-avoid": {
-        const heading = this.root.querySelector<HTMLElement>("#avoidCheckinHeading");
-        heading?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
-        heading?.focus({ preventScroll: true });
-        break;
-      }
       case "reset-time": {
         const input = button.closest(".time-control-field")?.querySelector<HTMLInputElement>('input[type="time"]');
         if (input && !input.disabled) {
@@ -392,7 +396,6 @@ export class TrackerApp {
             exceptions: this.store.snapshot.exceptions,
             localDate,
           });
-          const beforeMomentum = momentumSummary(this.stateWithHealth());
           const wasDaySecured = isDaySecured(this.stateWithHealth(), localDate);
           const value = button.dataset.value !== "false";
           const recovery = value && !before.successful && isRecoveryCompletion(this.stateWithHealth(), habitId, localDate);
@@ -405,19 +408,28 @@ export class TrackerApp {
             localDate,
           });
           if (value && !before.successful && after.successful) {
-            this.celebrateCompletion(habit, recovery, wasDaySecured, beforeMomentum);
-          } else if (!value && after.status === "off-target") {
-            const kind = after.rule?.direction === "avoid" ? "slip" : "skip";
+            this.celebrateCompletion(habit, recovery, wasDaySecured);
+          } else if (!value && after.status === "off-target" && after.rule?.direction === "avoid") {
+            this.toast("Slip logged", { habitId, localDate, held: before.log?.booleanValue === true });
             const settings = this.store.snapshot.settings.notifications;
-            if (localDate === todayKey() && !habit.optional && (kind === "slip" ? settings.slips : settings.skips)) {
-              this.showAccountability(buildAccountabilityNotice(this.store.snapshot, kind, localDate, habit));
+            if (localDate === todayKey() && !habit.optional && settings.enabled && settings.slips) {
               void this.cloudSync.dispatchAccountability().catch(() => console.warn("Accountability push will retry on the scheduled check."));
-            } else this.toast(kind === "slip" ? "Slip logged" : "Skip recorded");
-          } else {
-            this.toast("Entry cleared");
+            }
+          } else if (!value && after.rule?.direction === "build") {
+            this.toast(after.successful ? "Apple Health check-in restored" : "Exercise marked as missed");
           }
         }
         break;
+      case "undo-slip": {
+        const { habitId, localDate, held } = button.dataset;
+        const state = this.store.snapshot;
+        const slip = state.logs.find(log => log.habitId === habitId && log.localDate === localDate && log.booleanValue === false);
+        if (slip && localDate === state.selectedDate) {
+          this.store.setBooleanLog(slip.habitId, localDate, held === "true");
+          this.toast("Check-in restored");
+        }
+        break;
+      }
       case "set-checkin":
         if (button.dataset.metric && button.dataset.value) {
           this.store.setCheckinMetric(
@@ -455,14 +467,15 @@ export class TrackerApp {
       case "add-habit":
         this.openHabitModal();
         break;
+      case "adjust-day-plan":
       case "day-exception": {
         const state = this.store.snapshot;
-        const habitId = button.dataset.habitId ?? state.habits.find((habit) => !habit.archivedAt)?.id;
-        if (habitId) {
-          this.modalHabitId = null;
-          this.exceptionContext = { habitId, localDate: state.selectedDate };
-          this.showExceptionModal();
-        }
+        const localDate = state.selectedDate;
+        const mode = action === "adjust-day-plan" ? "day" : "schedule";
+        const habitId = button.dataset.habitId ?? adjustableHabits(state, localDate)[0]?.id ?? "";
+        this.modalHabitId = null;
+        this.exceptionContext = { habitId, localDate, mode };
+        this.showExceptionModal();
         break;
       }
       case "edit-habit":
@@ -541,9 +554,6 @@ export class TrackerApp {
       case "disable-push":
         this.store.updateSettings({ notifications: { ...this.store.snapshot.settings.notifications, enabled: false } });
         void this.runPushAction(() => removeDevicePush(this.cloudSync), "Push notifications turned off");
-        break;
-      case "close-accountability":
-        this.root.querySelector(".accountability-alert")?.remove();
         break;
       case "disable-app-badge":
         this.store.updateSettings({ appBadgeEnabled: false });
@@ -665,13 +675,18 @@ export class TrackerApp {
       this.store.updateSettings({ notifications: { ...current, [key]: value } });
       return;
     }
+    if (input.closest("#dayPlanForm") && input.name === "habitId" && this.exceptionContext?.mode === "day") {
+      this.exceptionContext = { ...this.exceptionContext, habitId: input.value };
+      this.showExceptionModal();
+      return;
+    }
     if (input.closest("#exceptionForm")) {
       const form = input.closest<HTMLFormElement>("#exceptionForm")!;
-      if (input.name === "habitId" || input.name === "localDate") {
+      if (input.name === "localDate") {
         const data = new FormData(form);
         const habitId = String(data.get("habitId"));
         const localDate = String(data.get("localDate"));
-        this.exceptionContext = { habitId, localDate };
+        this.exceptionContext = { habitId, localDate, mode: "schedule" };
         const existing = this.store.snapshot.exceptions.find((item) => item.habitId === habitId && item.localDate === localDate);
         form.querySelector<HTMLSelectElement>('[name="applicable"]')!.value = existing ? existing.applicable ? "require" : "exempt" : "normal";
         form.querySelector<HTMLInputElement>('[name="reason"]')!.value = existing?.reason ?? "";
@@ -696,7 +711,6 @@ export class TrackerApp {
           exceptions: this.store.snapshot.exceptions,
           localDate,
         });
-        const beforeMomentum = momentumSummary(this.stateWithHealth());
         const wasDaySecured = isDaySecured(this.stateWithHealth(), localDate);
         const recovery = value !== null && !before.successful && isRecoveryCompletion(this.stateWithHealth(), habitId, localDate);
         this.store.setNumericLog(habitId, localDate, value);
@@ -708,7 +722,7 @@ export class TrackerApp {
           localDate,
         });
         if (!before.successful && after.successful) {
-          this.celebrateCompletion(habit, recovery, wasDaySecured, beforeMomentum);
+          this.celebrateCompletion(habit, recovery, wasDaySecured);
         } else {
           this.toast(value === null ? "Entry cleared" : after.status === "off-target" ? "Saved — target not met yet" : "Value saved");
         }
@@ -824,6 +838,26 @@ export class TrackerApp {
       if (this.healthShortcutEnabled) void this.runHealthAction("Importing Shortcut result…", () => this.importHealthShortcutTransfer(transfer, true));
       return;
     }
+    if (form.matches("#dayPlanForm") && this.exceptionContext?.mode === "day") {
+      event.preventDefault();
+      const state = this.store.snapshot;
+      const { localDate } = this.exceptionContext;
+      const data = new FormData(form);
+      const habitId = String(data.get("habitId") ?? "");
+      if (!adjustableHabits(state, localDate).some(habit => habit.id === habitId)) return;
+      const existing = state.exceptions.find(item => item.habitId === habitId && item.localDate === localDate);
+      const restoring = existing?.applicable === false;
+      const context = this.exceptionContext;
+      this.exceptionContext = null;
+      if (!this.store.setHabitDayExceptions(habitId, [{ localDate, applicable: restoring ? null : false, reason: String(data.get("reason") ?? "") }])) {
+        this.exceptionContext = context;
+        this.toast("Choose a habit scheduled for this date");
+        return;
+      }
+      this.root.querySelector<HTMLElement>(".today-date-menu summary")?.focus({ preventScroll: true });
+      this.toast(restoring ? "Schedule restored" : "Check-in excused");
+      return;
+    }
     if (form.matches("#exceptionForm")) {
       event.preventDefault();
       const data = new FormData(form);
@@ -850,7 +884,7 @@ export class TrackerApp {
         this.toast("Choose a valid date while this habit is active");
         return;
       }
-      this.toast(changes.length === 2 ? "Days swapped — regular schedule preserved" : applicable === null ? "Normal schedule restored" : "Day exception saved");
+      this.toast(changes.length === 2 ? "Days swapped" : applicable === null ? "Schedule restored" : "Schedule change saved");
       return;
     }
     if (form.matches("#syncForm")) {
@@ -961,17 +995,22 @@ export class TrackerApp {
   }
 
   private closeModal(): void {
+    const context = this.exceptionContext;
     this.modalHabitId = null;
     this.exceptionContext = null;
     const root = this.root.querySelector<HTMLElement>("#modalRoot");
     if (root) root.innerHTML = "";
+    if (context?.mode === "day") this.root.querySelector<HTMLElement>(".today-date-menu summary")?.focus({ preventScroll: true });
+    if (context?.mode === "schedule") this.root.querySelector<HTMLElement>(`[data-action="day-exception"][data-habit-id="${CSS.escape(context.habitId)}"]`)?.focus({ preventScroll: true });
   }
 
   private showExceptionModal(): void {
     const root = this.root.querySelector<HTMLElement>("#modalRoot");
     if (!root || !this.exceptionContext) return;
-    root.innerHTML = renderExceptionModal(this.store.snapshot, this.exceptionContext.habitId, this.exceptionContext.localDate);
-    queueMicrotask(() => root.querySelector<HTMLSelectElement>('[name="applicable"]')?.focus());
+    const { habitId, localDate, mode } = this.exceptionContext;
+    root.innerHTML = mode === "day" ? renderDayPlanModal(this.store.snapshot, habitId, localDate)
+      : renderExceptionModal(this.store.snapshot, habitId, localDate);
+    queueMicrotask(() => (root.querySelector<HTMLSelectElement>("select") ?? root.querySelector<HTMLButtonElement>("button"))?.focus());
   }
 
   private syncExceptionSwap(): void {
@@ -1393,21 +1432,15 @@ export class TrackerApp {
     });
   }
 
-  private toast(message: string, tone: "default" | "recovery" = "default"): void {
+  private toast(message: string, undoSlip?: { habitId: string; localDate: string; held: boolean }): void {
     const root = this.root.querySelector<HTMLElement>("#toastRoot");
     if (!root) return;
-    root.innerHTML = `<div class="toast ${tone === "recovery" ? "recovery" : ""}">${icon(tone === "recovery" ? "sparkles" : "check", 17)} ${escapeHtml(message)}</div>`;
+    root.innerHTML = `<div class="toast">${icon("check", 17)} ${escapeHtml(message)}${undoSlip
+      ? `<button data-action="undo-slip" data-habit-id="${escapeHtml(undoSlip.habitId)}" data-local-date="${escapeHtml(undoSlip.localDate)}" data-held="${undoSlip.held}">Undo</button>` : ""}</div>`;
     const toast = root.firstElementChild;
     window.setTimeout(() => {
       if (root.isConnected && root.firstElementChild === toast) root.innerHTML = "";
-    }, 2400);
-  }
-
-  private showAccountability(notice: AccountabilityNotice): void {
-    const root = this.root.querySelector<HTMLElement>("#toastRoot");
-    if (!root) return;
-    const context = notice.body.split("\n")[0];
-    root.innerHTML = `<div class="accountability-alert" role="status"><button class="icon-button" data-action="close-accountability" aria-label="Dismiss challenge">${icon("close", 18)}</button><p class="eyebrow">Command check · Original challenge</p><strong>${escapeHtml(notice.title)}</strong><small>${escapeHtml(context)}</small><p>${escapeHtml(notice.challenge)}</p>${notice.quote ? `<blockquote>“${escapeHtml(notice.quote.text)}”<cite>${escapeHtml(notice.quote.author)} · <a href="${escapeHtml(notice.quote.source)}" target="_blank" rel="noopener noreferrer">Source</a></cite></blockquote>` : ""}<button class="primary-button" data-action="close-accountability">Make the next choice count</button></div>`;
+    }, undoSlip ? 6000 : 2400);
   }
 
   private openNotificationDate(): void {
@@ -1461,53 +1494,20 @@ export class TrackerApp {
     if (syncCard) syncCard.outerHTML = renderCloudSync(snapshot);
   }
 
-  private celebrateCompletion(
-    habit: Habit,
-    recovery: boolean,
-    wasDaySecured: boolean,
-    beforeMomentum: ReturnType<typeof momentumSummary>,
-  ): void {
+  private celebrateCompletion(habit: Habit, recovery: boolean, wasDaySecured: boolean): void {
     this.flushDeferredRender(true);
-    const card = this.root.querySelector<HTMLElement>(
-      `[data-habit-card-id="${CSS.escape(habit.id)}"]`,
-    );
-    card?.classList.add("just-completed");
-    this.root.querySelector<HTMLElement>(".daily-progress")?.classList.add("energy-gained");
-
-    const afterMomentum = momentumSummary(this.stateWithHealth());
-    const dayJustSecured = !wasDaySecured && isDaySecured(
-      this.stateWithHealth(),
-      this.store.snapshot.selectedDate,
-    );
-    const rewardJustUnlocked = !beforeMomentum.rewardUnlocked && afterMomentum.rewardUnlocked;
-    const rankAdvanced = afterMomentum.rankLevel > beforeMomentum.rankLevel;
-    const rare = isRareMoment(`${habit.id}:${this.store.snapshot.selectedDate}:${this.store.snapshot.logs.length}`);
-
-    if (dayJustSecured) {
-      const reward = rewardJustUnlocked ? ` Reward unlocked: ${this.store.snapshot.settings.personalReward}.` : "";
-      this.showDayReceipt(`${recovery ? "Recovery win. " : ""}Every required box checked. You earned this finish.${reward}`, rare);
-    } else if (rewardJustUnlocked) {
-      this.showCelebration(
-        "Reward unlocked",
-        this.store.snapshot.settings.personalReward,
-        true,
-      );
-    } else if (rankAdvanced) {
-      this.showCelebration("Rank advanced", afterMomentum.rank, false);
-    } else if (recovery) {
-      this.toast("Back on course — recovery win.", "recovery");
-    } else if (rare) {
-      this.showCelebration("Momentum surge", "A small win just became part of the system.", true);
-    } else {
-      this.toast(habit.direction === "avoid" ? "Stayed clear. Momentum protected." : "Objective complete");
-    }
+    this.root.querySelector<HTMLElement>(`[data-habit-card-id="${CSS.escape(habit.id)}"]`)?.classList.add("just-completed");
+    const date = this.store.snapshot.selectedDate;
+    if (date !== todayKey()) return;
+    if (!wasDaySecured && isDaySecured(this.stateWithHealth(), date)) this.toast("Day complete");
+    else if (recovery) this.toast(`Back on track with ${habit.name}`);
   }
 
-  private showDayReceipt(message = "", rare = false): void {
+  private showDayReceipt(): void {
     const root = this.root.querySelector<HTMLElement>("#celebrationRoot");
     if (!root) return;
     this.root.querySelector<HTMLElement>("#toastRoot")?.replaceChildren();
-    root.innerHTML = renderDayReceipt(this.stateWithHealth(), message, rare);
+    root.innerHTML = renderDayReceipt(this.stateWithHealth());
     this.syncDayReceipt();
   }
 
@@ -1516,30 +1516,13 @@ export class TrackerApp {
     if (root?.querySelector(".day-secured-celebration") && !isDaySecured(this.stateWithHealth(), this.store.snapshot.selectedDate)) root.replaceChildren();
     const open = Boolean(root?.querySelector(".day-secured-celebration"));
     this.root.querySelectorAll<HTMLElement>(".app-main, .sidebar, .bottom-nav, #modalRoot, #toastRoot").forEach(element => { element.inert = open; });
-    if (open) queueMicrotask(() => this.root.querySelector<HTMLButtonElement>('[data-action="dismiss-day-receipt"]')?.focus({ preventScroll: true }));
+    if (open) queueMicrotask(() => this.root.querySelector<HTMLButtonElement>('button[data-action="dismiss-day-receipt"]')?.focus({ preventScroll: true }));
   }
 
   private dismissDayReceipt(): void {
     this.root.querySelector<HTMLElement>("#celebrationRoot")?.replaceChildren();
     this.syncDayReceipt();
     this.root.querySelector<HTMLElement>("#dayProgressTitle")?.focus({ preventScroll: true });
-  }
-
-  private showCelebration(title: string, message: string, rare: boolean): void {
-    const root = this.root.querySelector<HTMLElement>("#celebrationRoot");
-    if (!root) return;
-    root.innerHTML = `
-      <div class="celebration ${rare ? "rare" : ""}" role="status">
-        <span class="celebration-mark">${icon(rare ? "sparkles" : "check", 30)}</span>
-        <p class="eyebrow">Routine Command</p>
-        <strong>${escapeHtml(title)}</strong>
-        <span>${escapeHtml(message)}</span>
-        <i class="spark spark-one"></i><i class="spark spark-two"></i><i class="spark spark-three"></i><i class="spark spark-four"></i>
-      </div>`;
-    const celebration = root.firstElementChild;
-    window.setTimeout(() => {
-      if (root.isConnected && root.firstElementChild === celebration) root.innerHTML = "";
-    }, 2800);
   }
 
   private async enableAppBadge(): Promise<void> {
@@ -1604,12 +1587,4 @@ function toLocalKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function isRareMoment(seed: string): boolean {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
-  }
-  return hash % 9 === 0;
 }

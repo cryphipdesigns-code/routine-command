@@ -15,14 +15,14 @@ export function exceptionScheduleText(state: AppState, habitId: string, localDat
 }
 
 export function renderExceptionModal(state: AppState, habitId: string, localDate: string): string {
-  const habits = activeHabits(state);
+  const habit = state.habits.find(item => item.id === habitId);
   const exception = state.exceptions.find((item) => item.habitId === habitId && item.localDate === localDate);
   return `
     <div class="modal-backdrop" data-action="close-modal"></div>
     <section class="modal-card exception-modal" role="dialog" aria-modal="true" aria-labelledby="exceptionModalTitle">
-      <header><div><p class="eyebrow">Plan around life</p><h2 id="exceptionModalTitle">Day exception</h2></div><button class="icon-button" data-action="close-modal" aria-label="Close">${icon("close", 20)}</button></header>
+      <header><div><h2 id="exceptionModalTitle">Schedule changes</h2><p>${escapeHtml(habit?.name ?? "Habit")}</p></div><button class="icon-button" data-action="close-modal" aria-label="Close">${icon("close", 20)}</button></header>
       <form id="exceptionForm">
-        <div class="field"><label for="exceptionHabit">Habit</label><select id="exceptionHabit" name="habitId">${habits.map((habit) => `<option value="${escapeHtml(habit.id)}" ${habit.id === habitId ? "selected" : ""}>${escapeHtml(habit.name)}</option>`).join("")}</select></div>
+        <input type="hidden" name="habitId" value="${escapeHtml(habitId)}"/>
         <label class="field"><span>Exception date</span><input type="date" name="localDate" value="${localDate}" required /></label>
         <p class="version-note" id="exceptionSchedule">${escapeHtml(exceptionScheduleText(state, habitId, localDate))}</p>
         <label class="field"><span>Plan for this date</span><select name="applicable">
@@ -33,11 +33,34 @@ export function renderExceptionModal(state: AppState, habitId: string, localDate
         <label class="field"><span>Reason <small>Optional</small></span><input name="reason" value="${escapeHtml(exception?.reason ?? "")}" placeholder="Holiday, work party, conference…" maxlength="120" /></label>
         <div class="exception-swap" ${!exception ? "hidden" : ""}>
           <label class="exception-swap-toggle"><input type="checkbox" name="swap" /><span><strong>Swap with another day</strong><small>The other date gets the opposite setting.</small></span></label>
-          <div class="field exception-swap-date" hidden><label for="exceptionSwapDate">Swap date</label><input id="exceptionSwapDate" type="date" name="swapDate" aria-describedby="exceptionSwapHint" /><small class="field-hint" id="exceptionSwapHint">For a Sun / Mon allowance, exempt Monday and swap with Saturday. Sunday keeps its normal allowance.</small></div>
+          <div class="field exception-swap-date" hidden><label for="exceptionSwapDate">Swap date</label><input id="exceptionSwapDate" type="date" name="swapDate" /></div>
         </div>
-        <p class="version-note">Exemptions are neutral: no missed check and no completion credit. Your regular schedule and saved entries are preserved. Choose “Use normal schedule” to remove an exception.</p>
-        <footer><button type="button" class="secondary-button" data-action="close-modal">Cancel</button><button type="submit" class="primary-button">Save exception</button></footer>
+        <footer><button type="button" class="secondary-button" data-action="close-modal">Cancel</button><button type="submit" class="primary-button">Save schedule change</button></footer>
       </form>
     </section>
   `;
+}
+
+export function adjustableHabits(state: AppState, date: string) {
+  return activeHabits(state).filter(habit => {
+    const rule = ruleForDate(state.rules, habit.id, date);
+    return rule && (isRuleScheduled(rule, date) || state.exceptions.some(item => item.habitId === habit.id && item.localDate === date));
+  });
+}
+
+export function renderDayPlanModal(state: AppState, habitId: string, localDate: string): string {
+  const habits = adjustableHabits(state, localDate);
+  const habit = habits.find(item => item.id === habitId) ?? habits[0];
+  const exception = state.exceptions.find(item => item.habitId === habit?.id && item.localDate === localDate);
+  const excused = exception?.applicable === false;
+  return `
+    <div class="modal-backdrop" data-action="close-modal"></div>
+    <section class="modal-card day-plan-modal" role="dialog" aria-modal="true" aria-labelledby="dayPlanTitle">
+      <header><div><h2 id="dayPlanTitle">Adjust day plan</h2><p>${escapeHtml(formatDayHeading(localDate))}</p></div><button class="icon-button" data-action="close-modal" aria-label="Close">${icon("close", 20)}</button></header>
+      ${habit ? `<form id="dayPlanForm">
+        <label class="field"><span>Habit</span><select name="habitId">${habits.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === habit.id ? "selected" : ""}>${escapeHtml(item.name)}${state.exceptions.some(entry => entry.habitId === item.id && entry.localDate === localDate && !entry.applicable) ? " (excused)" : ""}</option>`).join("")}</select></label>
+        ${excused ? `<p class="field-hint">${escapeHtml(exception.reason || "This habit is excused for this date.")}</p>` : `<label class="field"><span>Reason <small>Optional</small></span><input name="reason" maxlength="120" placeholder="Travel, rest, or a change of plans"/></label><p class="field-hint">Excused check-ins are left out of adherence.</p>`}
+        <footer><button type="button" class="secondary-button" data-action="close-modal">Cancel</button><button type="submit" class="primary-button">${excused ? "Restore schedule" : "Excuse for this day"}</button></footer>
+      </form>` : `<p class="day-plan-empty">There are no scheduled or excused habits on this date.</p>`}
+    </section>`;
 }

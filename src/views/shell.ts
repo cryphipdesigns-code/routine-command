@@ -11,15 +11,15 @@ import { renderTrends } from "./trends";
 const navigation: Array<{ id: ViewId; label: string; kicker: string }> = [
   { id: "today", label: "Today", kicker: "Daily action" },
   { id: "habits", label: "Habits", kicker: "Your system" },
-  { id: "review", label: "Review", kicker: "Week & month" },
-  { id: "trends", label: "Trends", kicker: "Patterns" },
+  { id: "review", label: "History", kicker: "Calendar and trends" },
   { id: "settings", label: "Settings", kicker: "Preferences" },
 ];
 
 export function renderShell(state: AppState, sync: CloudSyncSnapshot, healthDays: ReadonlyMap<string, HealthDay>, manual = state): string {
   const automaticCompact = state.habits.filter((habit) => !habit.archivedAt).length >= 6;
+  const currentView = state.activeView === "trends" ? "review" : state.activeView;
   return `
-    <div class="app-frame ${state.activeView === "today" ? "dashboard-shell" : ""} ${automaticCompact ? "compact-mode" : ""}">
+    <div class="app-frame dashboard-shell ${state.activeView === "today" ? "today-shell" : ""} ${automaticCompact ? "compact-mode" : ""}">
       <aside class="sidebar">
         <div class="brand">
           <span class="brand-mark"><i></i><i></i><i></i></span>
@@ -28,7 +28,7 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, healthDays
         <nav class="sidebar-nav" aria-label="Primary navigation">
           ${navigation
             .map(
-              (item) => `<button data-view="${item.id}" class="${state.activeView === item.id ? "active" : ""}"><span class="nav-icon">${icon(item.id, 20)}</span><span><strong>${item.label}</strong><small>${item.kicker}</small></span></button>`,
+              (item) => `<button data-view="${item.id}" ${currentView === item.id ? 'class="active" aria-current="page"' : ""}><span class="nav-icon">${icon(item.id, 20)}</span><span><strong>${item.label}</strong><small>${item.kicker}</small></span></button>`,
             )
             .join("")}
         </nav>
@@ -47,7 +47,7 @@ export function renderShell(state: AppState, sync: CloudSyncSnapshot, healthDays
         ${navigation
           .filter((item) => item.id !== "settings")
           .map(
-            (item) => `<button data-view="${item.id}" class="${state.activeView === item.id ? "active" : ""}">${icon(item.id, 21)}<span>${item.label}</span></button>`,
+            (item) => `<button data-view="${item.id}" ${currentView === item.id ? 'class="active" aria-current="page"' : ""}>${icon(item.id, 21)}<span>${item.label}</span></button>`,
           )
           .join("")}
       </nav>

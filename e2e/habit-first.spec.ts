@@ -6,7 +6,7 @@ test.use({ timezoneId: "America/Los_Angeles" });
 test("lands on one-tap habit check-ins and makes Avoids easy to reach", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-11-02T20:00:00Z"));
   await page.goto("/");
-  const habits = page.getByRole("heading", { name: "Habits & Avoids" });
+  const habits = page.getByRole("heading", { name: "Habits", exact: true });
   const read = page.getByRole("button", { name: "Complete 15 min Read", exact: true });
   await expect(habits).toBeInViewport();
   await expect(read).toBeInViewport({ ratio: 1 });
@@ -23,12 +23,14 @@ test("lands on one-tap habit check-ins and makes Avoids easy to reach", async ({
   await page.getByRole("radio", { name: /Avoid/ }).check();
   await page.locator("#habitForm").getByRole("button", { name: "Add habit", exact: true }).click();
   await page.locator('[data-view="today"]:visible').first().click();
-  await page.getByRole("button", { name: "Go to Avoids" }).click();
-  await expect(page.locator("#avoidCheckinHeading")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Stayed clear: No soda", exact: true })).toBeInViewport();
-  await page.getByRole("button", { name: "Stayed clear: No soda", exact: true }).click();
+  const avoids = page.locator('[data-today-disclosure="avoids"] > summary');
+  await expect(avoids).toBeInViewport();
+  await avoids.click();
+  await expect(page.getByRole("button", { name: "Held: No soda", exact: true })).toBeInViewport();
+  await page.getByRole("button", { name: "Held: No soda", exact: true }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Undo stayed clear: No soda", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await avoids.click();
+  await expect(page.getByRole("button", { name: "Undo held: No soda", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Undo 15 min Read", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -46,7 +48,8 @@ test("health keeps filling optional signals and supplying trends without taking 
   await openTodayHealth(page);
   await expect(page.getByRole("region", { name: "Sleep", exact: true })).toContainText("7h 30m");
   await expect(page.getByLabel("Wake time", { exact: true })).toHaveValue("06:30");
-  await page.locator('[data-view="trends"]:visible').first().click();
+  await page.locator('[data-view="review"]:visible').first().click();
+  await page.getByRole("button", { name: "Trends", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Habit adherence" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Apple Health averages" })).toBeHidden();
   await page.locator("[data-trend-health] > summary").click();

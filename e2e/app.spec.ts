@@ -1,17 +1,21 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { openTodayHealth } from "./health-panel";
 
-test("records an explicit Build skip with an original challenge and allows recovery", async ({ page }) => {
+async function openDayPlan(page: Page) {
+  await page.getByLabel(/^Day options/).click();
+  await page.getByRole("button", { name: "Adjust today’s plan", exact: true }).click();
+}
+
+test("records unchecked habits after the day closes and recognizes a return", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-10-05T19:00:00Z") });
   await page.goto("/");
-  await page.getByRole("button", { name: "Skip today: Sunlight", exact: true }).click();
-  await expect(page.locator(".accountability-alert")).toContainText("Original challenge");
-  await expect(page.locator(".accountability-alert")).toContainText("Skip recorded");
-  await expect(page.locator(".progress-ring strong")).toHaveText("0");
-  await page.getByRole("button", { name: "Dismiss challenge" }).click();
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Undo skip: Sunlight", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Skip today/ })).toHaveCount(0);
+  await page.clock.fastForward(24 * 60 * 60_000);
+  await page.getByRole("button", { name: "Previous day", exact: true }).click();
+  await expect(page.locator('[data-habit-card-id="habit-sunlight"]')).toContainText("Missed");
+  await page.getByRole("button", { name: "Next day", exact: true }).click();
   await page.getByRole("button", { name: "Complete Sunlight", exact: true }).click();
-  await expect(page.locator(".progress-ring strong")).toHaveText("1");
+  await expect(page.locator(".toast")).toContainText("Back on track with Sunlight");
 });
 
 test("retains notification preferences, shows quote sources, and fits the phone", async ({ page }) => {
@@ -35,23 +39,23 @@ test("retains notification preferences, shows quote sources, and fits the phone"
 test("adds a neutral exemption, retains it after reload, and restores the entry", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Complete Sunlight" }).click();
-  await page.getByRole("button", { name: "Day exception: Sunlight", exact: true }).click();
-  await page.getByLabel("Plan for this date").selectOption("exempt");
+  await openDayPlan(page);
+  await page.getByRole("combobox", { name: "Habit", exact: true }).selectOption("habit-sunlight");
   await page.getByLabel("Reason").fill("Work conference");
-  await page.getByRole("button", { name: "Save exception", exact: true }).click();
+  await page.getByRole("button", { name: "Excuse for this day", exact: true }).click();
   await expect(page.locator('[data-habit-card-id="habit-sunlight"]')).toHaveCount(0);
   await expect(page.locator('[data-exempt-habit-id="habit-sunlight"]')).toContainText("Work conference");
-  await expect(page.locator(".progress-ring strong")).toHaveText("0");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("0 of 5");
   await page.reload();
-  await expect(page.locator('[data-exempt-habit-id="habit-sunlight"]')).toContainText("Not scored");
+  await expect(page.locator('[data-exempt-habit-id="habit-sunlight"]')).toContainText("Work conference");
   await page.locator('[data-view="review"]:visible').first().click();
   await expect(page.locator('.week-cell.is-exempt[title="Exempt / allowed · Work conference"]')).toHaveText("E");
   await page.locator('[data-view="today"]:visible').first().click();
-  await page.getByRole("button", { name: "Edit exception: Sunlight", exact: true }).click();
-  await page.getByLabel("Plan for this date").selectOption("normal");
-  await page.getByRole("button", { name: "Save exception", exact: true }).click();
+  await openDayPlan(page);
+  await page.getByRole("combobox", { name: "Habit", exact: true }).selectOption("habit-sunlight");
+  await page.getByRole("button", { name: "Restore schedule", exact: true }).click();
   await expect(page.getByRole("button", { name: "Undo Sunlight", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".progress-ring strong")).toHaveText("1");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("1 of 6");
 });
 
 test("shifts an alcohol allowance from Sat/Sun to Sun/Mon and fits mobile", async ({ page }) => {
@@ -62,7 +66,6 @@ test("shifts an alcohol allowance from Sat/Sun to Sun/Mon and fits mobile", asyn
   await page.getByRole("radio", { name: /Avoid/ }).check();
   await page.getByRole("button", { name: "Weekdays", exact: true }).click();
   await page.locator("#habitForm").getByRole("button", { name: "Add habit", exact: true }).click();
-  await page.locator('[data-view="today"]:visible').first().click();
   const dates = await page.evaluate(() => {
     const saturday = new Date();
     saturday.setDate(saturday.getDate() + (6 - saturday.getDay() + 7) % 7);
@@ -71,36 +74,35 @@ test("shifts an alcohol allowance from Sat/Sun to Sun/Mon and fits mobile", asyn
     const key = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     return { saturday: key(saturday), monday: key(monday) };
   });
-  await page.getByRole("button", { name: "Exceptions", exact: true }).click();
-  await page.getByLabel("Habit", { exact: true }).selectOption({ label: "No alcohol" });
+  await page.getByRole("button", { name: "Schedule changes for No alcohol", exact: true }).click();
   await page.getByLabel("Exception date").fill(dates.monday);
   await page.getByLabel("Plan for this date").selectOption("exempt");
   await page.getByLabel("Reason").fill("Holiday");
   await page.getByRole("checkbox", { name: /Swap with another day/ }).check();
   await page.getByLabel("Swap date", { exact: true }).fill(dates.saturday);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole("button", { name: "Save exception", exact: true }).click();
+  await page.getByRole("button", { name: "Save schedule change", exact: true }).click();
   await page.locator('[data-view="review"]:visible').first().click();
   await page.getByRole("button", { name: "Month", exact: true }).click();
   await page.locator(`[data-action="open-date"][data-date="${dates.monday}"]`).click();
-  await expect(page.locator(".exempt-habit", { hasText: "No alcohol" })).toContainText("Allowed day · Holiday");
+  await expect(page.locator(".today-excused li", { hasText: "No alcohol" })).toContainText("Holiday");
   await page.getByRole("button", { name: "Previous day", exact: true }).click();
-  await expect(page.locator(".resting-panel")).toContainText("No alcohol");
+  await expect(page.locator(".habit-check", { hasText: "No alcohol" })).toHaveCount(0);
   await page.getByRole("button", { name: "Previous day", exact: true }).click();
-  await expect(page.locator(".habit-check", { hasText: "No alcohol" })).toContainText("Added to this day · Holiday");
+  await expect(page.locator(".habit-check", { hasText: "No alcohol" })).toHaveCount(1);
   await page.reload();
-  await expect(page.locator(".habit-check", { hasText: "No alcohol" })).toContainText("Added to this day · Holiday");
+  await expect(page.locator(".habit-check", { hasText: "No alcohol" })).toHaveCount(1);
 });
 
 test("logs a habit immediately and preserves it after reload", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Habits & Avoids" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Habits", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Complete Sunlight" }).click();
-  await expect(page.locator(".progress-ring strong")).toHaveText("1");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("1 of 6");
   await expect(page.locator('[data-habit-card-id="habit-sunlight"]')).toHaveClass(/just-completed/);
 
   await page.reload();
-  await expect(page.locator(".progress-ring strong")).toHaveText("1");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("1 of 6");
   await expect(page.getByRole("button", { name: "Undo Sunlight" })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -145,7 +147,7 @@ test("schedules a future avoid habit and groups habit types", async ({ page }) =
 
   await page.locator('[data-view="today"]:visible').first().click();
   await expect(page.locator(".habit-check", { hasText: "Nicotine avoid" })).toHaveCount(0);
-  await expect(page.locator(".resting-panel", { hasText: "Nicotine avoid" })).toBeVisible();
+  await expect(page.locator(".habit-check", { hasText: "Nicotine avoid" })).toHaveCount(0);
 });
 
 test("tracks an avoid habit without rewarding a logged slip", async ({ page }) => {
@@ -157,31 +159,38 @@ test("tracks an avoid habit without rewarding a logged slip", async ({ page }) =
   await page.locator("#habitForm").getByRole("button", { name: "Add habit", exact: true }).click();
 
   await page.locator('[data-view="today"]:visible').first().click();
-  const todayGroups = page.locator(".habit-checklist > .habit-group");
-  await expect(todayGroups).toHaveCount(2);
-  await expect(todayGroups.nth(0)).toHaveAttribute("data-habit-group", "build");
-  await expect(todayGroups.nth(1)).toHaveAttribute("data-habit-group", "avoid");
+  await page.locator('[data-today-disclosure="avoids"] > summary').click();
   const avoidCard = page.locator(".habit-check", { hasText: "No alcohol" });
-  await expect(avoidCard.locator(".direction-badge")).toHaveText("Avoid");
-  await avoidCard.getByRole("button", { name: "Stayed clear: No alcohol" }).click();
-  await expect(avoidCard).toContainText("Stayed clear");
-  await expect(avoidCard).toHaveClass(/just-completed/);
+  await avoidCard.getByRole("button", { name: "Held: No alcohol", exact: true }).click();
+  await expect(avoidCard.getByRole("button", { name: "Undo held: No alcohol", exact: true })).toHaveAttribute("aria-pressed", "true");
 
-  await avoidCard.getByRole("button", { name: "Log slip: No alcohol" }).click();
-  await expect(avoidCard).toContainText("Slip logged");
+  await avoidCard.getByRole("button", { name: "Slipped: No alcohol", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Slip logged");
+  await expect(page.locator(".accountability-alert")).toHaveCount(0);
   await expect(avoidCard.getByRole("button", { name: "Undo slip: No alcohol" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(avoidCard.getByRole("button", { name: "Undo held: No alcohol", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("celebrates when every required objective is secured", async ({ page }) => {
+test("counts a completed day in History only after all required check-ins", async ({ page }) => {
   await page.goto("/");
-  let openButtons = page.locator('.habit-check .completion-button[aria-pressed="false"]');
-  while ((await openButtons.count()) > 0) {
-    await openButtons.first().evaluate((button: HTMLButtonElement) => button.click());
-    openButtons = page.locator('.habit-check .completion-button[aria-pressed="false"]');
-  }
-  await expect(page.locator(".celebration")).toContainText(/Day secured|Perfect alignment/);
-  const total = ((await page.locator(".progress-ring span").textContent()) ?? "").replace("of ", "");
-  await expect(page.locator(".progress-ring strong")).toHaveText(total);
+  await page.getByRole("button", { name: "Complete Sunlight", exact: true }).click();
+  await page.locator('[data-view="review"]:visible').first().click();
+  await expect(page.getByRole("heading", { name: "Habit by habit" })).toBeVisible();
+  await page.getByRole("button", { name: "Trends", exact: true }).click();
+  const total = page.locator(".habit-trend-metrics article", { hasText: "Days completed" });
+  await expect(total.locator("strong")).toHaveText("0");
+  await expect(page.locator('[data-view="review"]:visible').first()).toHaveAttribute("aria-current", "page");
+  await page.locator('[data-view="today"]:visible').first().click();
+  const open = page.locator('.habit-check .completion-button[aria-pressed="false"]');
+  while (await open.count()) await open.first().evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.locator("#dayProgressTitle")).toHaveText("Day complete");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.locator('[data-view="review"]:visible').first().click();
+  await page.getByRole("button", { name: "Trends", exact: true }).click();
+  await expect(total.locator("strong")).toHaveText("1");
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Habit by habit" })).toBeVisible();
 });
 
 test("stores a personal reward and exposes the free Home Screen badge control", async ({ page }) => {
@@ -211,6 +220,8 @@ test("contains the weekly review grid inside the mobile viewport", async ({ page
   test.skip(!testInfo.project.name.startsWith("mobile"), "Mobile layout check");
   await page.goto("/");
   await page.locator('[data-view="review"]:visible').first().click();
+  expect(await page.locator(".weekly-grid-scroller").evaluate(scroller => scroller.scrollWidth <= scroller.clientWidth + 1)).toBe(true);
+  await page.setViewportSize({ width: 320, height: 664 });
   const layout = await page.evaluate(() => {
     const scroller = document.querySelector<HTMLElement>(".weekly-grid-scroller")!;
     const label = document.querySelector<HTMLElement>(".week-habit-label")!;
@@ -288,7 +299,7 @@ test("keeps 15 min Read as yes/no and retains daily signals", async ({ page }) =
 
 test("applies optional signal targets without changing habit progress", async ({ page }) => {
   await page.goto("/");
-  const requiredBefore = await page.locator(".progress-ring span").textContent();
+  const requiredBefore = await page.locator("#dayProgressTitle strong").textContent();
   await page.locator('[data-view="settings"]:visible').first().click();
   await page.getByLabel("Calories at or below").fill("2100");
   await page.getByLabel("Calories at or below").dispatchEvent("change");
@@ -309,25 +320,27 @@ test("applies optional signal targets without changing habit progress", async ({
   await expect(page.locator(".signal-entry-card", { hasText: "Wake time" })).toContainText("In range");
   await expect(page.locator(".signal-entry-card", { hasText: "Bedtime" })).toContainText("Outside target");
   await expect(page.locator(".signal-entry-card", { hasText: "Calories" })).toContainText("In range");
-  await expect(page.locator(".progress-ring span")).toHaveText(requiredBefore ?? "");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText(requiredBefore ?? "");
 
   await page.locator('[data-view="review"]:visible').first().click();
+  await page.locator(".history-signals > summary").click();
   await expect(page.getByRole("heading", { name: "Weekly signal averages" })).toBeVisible();
   await expect(page.locator(".signal-summary-card")).toContainText("1 day recorded");
 });
 
 test("marks a habit optional without adding it to required progress", async ({ page }) => {
   await page.goto("/");
-  const before = Number((await page.locator(".progress-ring span").textContent())?.replace("of ", ""));
+  const before = Number((await page.locator("#dayProgressTitle strong").textContent())?.split(" of ")[1]);
   await page.locator('[data-view="habits"]:visible').first().click();
   const sunlightCard = page.locator(".habit-manager-card", { hasText: "Sunlight" });
   await sunlightCard.getByRole("button", { name: "Edit Sunlight" }).click();
   await page.getByRole("checkbox", { name: /Optional habit/ }).check();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".habit-manager-card", { hasText: "Sunlight" }).locator(".optional-badge")).toBeVisible();
-  await expect(page.locator('[data-habit-group="build"] .habit-subgroup-label')).toHaveText("Optional");
   await page.locator('[data-view="today"]:visible').first().click();
-  const after = Number((await page.locator(".progress-ring span").textContent())?.replace("of ", ""));
+  await expect(page.locator('[data-habit-group="build"] .today-optional summary')).toContainText("Optional");
+  await expect(page.getByRole("button", { name: "Complete Sunlight", exact: true })).toBeHidden();
+  const after = Number((await page.locator("#dayProgressTitle strong").textContent())?.split(" of ")[1]);
   expect(after).toBe(before - 1);
 });
 

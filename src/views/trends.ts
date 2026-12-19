@@ -1,9 +1,11 @@
 import type { AppState, Habit } from "../types";
-import { combinedPeriodStats, evaluateHabitDay, periodStats } from "../domain/compliance";
-import { addDays, dateRange, dayName, todayKey } from "../domain/dates";
+import { combinedPeriodStats, periodStats } from "../domain/compliance";
+import { addDays, dateRange, todayKey } from "../domain/dates";
 import { escapeHtml, formatPercent, icon } from "../ui";
-import { activeHabits, emptyState, pageIntro } from "./shared";
+import { activeHabits, emptyState } from "./shared";
 import { renderSignalSummary } from "./signal-summary";
+import { renderHistoryHeader } from "./review";
+import { isDaySecured, momentumSummary } from "../domain/momentum";
 import { workoutCalories, type HealthDay } from "../domain/health";
 
 export function renderTrends(state: AppState, healthDays: ReadonlyMap<string, HealthDay>): string {
@@ -21,30 +23,22 @@ export function renderTrends(state: AppState, healthDays: ReadonlyMap<string, He
   const checkins = state.checkins.filter((item) => item.localDate >= start && item.localDate <= end);
   const moodAverage = average(checkins.map((item) => item.mood));
   const productivityAverage = average(checkins.map((item) => item.productivity));
-  const perfectDays = dateRange(start, end).filter((localDate) => {
-    const values = habits
-      .filter((habit) => !habit.optional)
-      .map((habit) => evaluateHabitDay({ habit, rules: state.rules, logs: state.logs, exceptions: state.exceptions, localDate }))
-      .filter((item) => item.applicable && item.status !== "pending");
-    return values.length > 0 && values.every((item) => item.successful);
-  }).length;
+  const completedDays = dateRange(start, end).filter(date => isDaySecured(state, date)).length;
+  const reward = state.settings.personalReward.trim();
+  const rewardUnlocked = reward && momentumSummary(state).rewardUnlocked;
 
   return `
-    <div class="view-stack trends-view">
-      ${pageIntro({
-        eyebrow: "Last 30 days",
-        title: "Momentum, not perfection",
-        copy: "Use the pattern to adjust the plan—not to judge the day.",
-      })}
-
-      <section class="metric-strip habit-trend-metrics">
-        <article><span>Adherence</span><strong>${formatPercent(overall.adherence)}</strong><small>${overall.successful} habits met</small></article>
-        <article><span>Perfect days</span><strong>${perfectDays}</strong><small>all scheduled habits</small></article>
+    <div class="view-stack history-view trends-view">
+      ${renderHistoryHeader("trends")}
+      <section class="metric-strip habit-trend-metrics" aria-label="Last 30 days">
+        <article><span>Adherence · 30 days</span><strong>${formatPercent(overall.adherence)}</strong><small>${overall.successful} met · ${overall.missed} missed</small></article>
+        <article><span>Days completed</span><strong>${completedDays}</strong><small>All required check-ins</small></article>
       </section>
 
       ${habits.length ? renderHabitTrends(state, habits, start, end) : emptyState("Nothing to chart", "Your trends will appear after you add habits.")}
 
-      ${renderObservations(state, habits, start, end)}
+      ${renderObservation(state, habits, end)}
+      ${reward ? `<details class="surface history-signals"><summary>Personal reward</summary><p><strong>${escapeHtml(reward)}</strong> · ${rewardUnlocked ? "Unlocked" : `${Math.round(state.settings.rewardTarget * 100)}% weekly adherence target`}</p></details>` : ""}
 
       <details class="section-block trend-health" data-trend-health>
         <summary><strong>Health &amp; daily signals</strong><small>Last 30 days · not scored</small></summary>
@@ -120,47 +114,17 @@ function renderCheckinChart(state: AppState, start: string, end: string): string
   `;
 }
 
-function renderObservations(state: AppState, habits: Habit[], start: string, end: string): string {
-  const stats = habits.filter((habit) => !habit.optional).map((habit) => ({
+function renderObservation(state: AppState, habits: Habit[], end: string): string {
+  const start = addDays(end, -6);
+  const needsSupport = habits.filter(habit => !habit.optional).map(habit => ({
     habit,
-    stats: periodStats({ habit, rules: state.rules, logs: state.logs, exceptions: state.exceptions, start, end }),
-  }));
-  const withData = stats.filter((item) => item.stats.adherence !== null);
-  const strongest = [...withData].sort((a, b) => (b.stats.adherence ?? 0) - (a.stats.adherence ?? 0))[0];
-  const support = [...withData].sort((a, b) => (a.stats.adherence ?? 0) - (b.stats.adherence ?? 0))[0];
-  const weekday = bestWeekday(state, habits, start, end);
-  const observations = [
-    strongest ? `<strong>${escapeHtml(strongest.habit.name)}</strong> is your steadiest habit at ${formatPercent(strongest.stats.adherence)}.` : "Log a few days to reveal your steadiest habit.",
-    support && support.habit.id !== strongest?.habit.id ? `<strong>${escapeHtml(support.habit.name)}</strong> may need a smaller target or a better cue.` : "Your habits are moving together so far.",
-    weekday ? `<strong>${weekday.name}</strong> is currently your strongest day at ${formatPercent(weekday.adherence)}.` : "More history will reveal weekday patterns.",
-  ];
-  return `
-    <section class="section-block observations-card">
-      <div class="section-heading"><div><p class="eyebrow">Early signals</p><h2>What stands out</h2></div><span class="section-icon">${icon("sparkles", 19)}</span></div>
-      <div class="observation-list">${observations.map((item) => `<p>${icon("check", 16)}<span>${item}</span></p>`).join("")}</div>
-      <small class="disclaimer">Descriptive patterns only. They do not establish cause and effect.</small>
-    </section>
-  `;
-}
-
-function bestWeekday(state: AppState, habits: Habit[], start: string, end: string): { name: string; adherence: number } | null {
-  const buckets = Array.from({ length: 7 }, () => ({ success: 0, decided: 0 }));
-  dateRange(start, end).forEach((localDate) => {
-    const weekday = new Date(`${localDate}T12:00:00`).getDay();
-    habits.forEach((habit) => {
-      const result = evaluateHabitDay({ habit, rules: state.rules, logs: state.logs, exceptions: state.exceptions, localDate });
-      if (!result.applicable || result.status === "pending" || result.status === "upcoming") return;
-      const bucket = buckets[weekday];
-      if (!bucket) return;
-      bucket.decided += 1;
-      if (result.successful) bucket.success += 1;
-    });
-  });
-  const result = buckets
-    .map((bucket, day) => ({ day, adherence: bucket.decided ? bucket.success / bucket.decided : null }))
-    .filter((item): item is { day: number; adherence: number } => item.adherence !== null)
-    .sort((a, b) => b.adherence - a.adherence)[0];
-  return result ? { name: dayName(result.day, "long"), adherence: result.adherence } : null;
+    missed: periodStats({ habit, rules: state.rules, logs: state.logs, exceptions: state.exceptions, start, end }).missed,
+  })).filter(item => item.missed >= 2).sort((a, b) => b.missed - a.missed)[0];
+  if (!needsSupport) return "";
+  const { habit, missed } = needsSupport;
+  return `<section class="section-block observations-card"><h2>One adjustment to try</h2>
+    <p><strong>${escapeHtml(habit.name)}</strong> missed ${missed} check-ins in the past week. ${habit.direction === "avoid"
+      ? "Pick an alternative in advance for the time it’s hardest to hold." : "Try pairing it with something you already do."}</p></section>`;
 }
 
 function average(values: Array<number | null>): string | null {

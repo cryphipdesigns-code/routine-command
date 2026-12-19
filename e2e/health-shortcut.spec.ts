@@ -79,12 +79,15 @@ test("a Shortcut batch fills daily signals and credits a recorded workout while 
   await expect(exercise).toContainText("300 kcal");
   await wakeInput.fill("07:15");
   await wakeInput.blur();
-  await exercise.getByRole("button", { name: "Skip today: Exercise" }).click();
+  await exercise.getByRole("button", { name: "Mark exercise as missed" }).click();
   await expect(exercise).toContainText("Skipped");
   await expect(wakeInput).toHaveValue("07:15");
   await page.reload();
   await expect(exercise).toContainText("Skipped");
   await expect(page.locator('[data-checkin-time="bedTime"]')).toHaveValue("22:30");
+  await exercise.getByText("Workout details").click();
+  await exercise.getByRole("button", { name: "Use Apple Health check-in" }).click();
+  await expect(exercise).toContainText("Done via Apple Health");
 });
 
 test("imports a dated calorie total, updates it without double counting, and offers manual paste", async ({ page }) => {

@@ -6,7 +6,7 @@ test.use({ timezoneId: "America/Los_Angeles" });
 test("evaluates bedtime targets across midnight in live edits, reloads, and weekly review", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-10-07T19:00:00Z"));
   await page.goto("/");
-  const progressBefore = await page.locator(".progress-ring span").textContent();
+  const progressBefore = await page.locator("#dayProgressTitle strong").textContent();
   await page.locator('[data-view="settings"]:visible').first().click();
   await page.getByLabel("Bed by", { exact: true }).fill("21:00");
   await expect(page.locator(".signal-target-settings")).toContainText("Bedtime targets cross midnight");
@@ -26,7 +26,7 @@ test("evaluates bedtime targets across midnight in live edits, reloads, and week
   await openTodayHealth(page);
   await expect(bed).toHaveValue("01:00");
   await expect(status).toHaveText("Outside target");
-  await expect(page.locator(".progress-ring span")).toHaveText(progressBefore ?? "");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText(progressBefore ?? "");
   await page.locator('[data-view="review"]:visible').first().click();
   const summary = page.locator(".signal-summary-item", { hasText: "Bedtime" });
   await expect(summary).toContainText("0/1 in range");
@@ -126,11 +126,10 @@ test("finishes a time edit when an action button does not take focus", async ({ 
   await page.goto("/");
   await openTodayHealth(page);
   await page.getByLabel("Wake time", { exact: true }).fill("06:30");
-  const skip = page.getByRole("button", { name: "Skip today: Sunlight", exact: true });
-  await skip.evaluate((button) => button.addEventListener("mousedown", (event) => event.preventDefault()));
-  await skip.click();
-  await expect(page.locator(".accountability-alert")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Undo skip: Sunlight", exact: true })).toBeVisible();
+  const complete = page.getByRole("button", { name: "Complete Sunlight", exact: true });
+  await complete.evaluate(button => button.addEventListener("mousedown", event => event.preventDefault()));
+  await complete.click();
+  await expect(page.getByRole("button", { name: "Undo Sunlight", exact: true })).toBeVisible();
   await expect(page.getByLabel("Wake time", { exact: true })).toHaveValue("06:30");
 });
 
@@ -171,15 +170,15 @@ test("allows repeated exercise-time edits and clearing without undoing completio
 test("advances Monday to Tuesday at midnight and keeps Monday's completions", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-10-06T06:59:30Z") });
   await page.goto("/");
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Monday, October 5");
+  await expect(page.getByLabel("Day options, Monday, October 5", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Complete Sunlight", exact: true }).click();
   await page.clock.fastForward(40_000);
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Tuesday, October 6");
-  await expect(page.locator(".progress-ring strong")).toHaveText("0");
+  await expect(page.getByLabel("Day options, Tuesday, October 6", { exact: true })).toBeVisible();
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("0 of 6");
   await page.getByRole("button", { name: "Previous day", exact: true }).click();
-  await expect(page.locator(".progress-ring strong")).toHaveText("1");
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("1 of 6");
   await page.locator('[data-view="today"]:visible').first().click();
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Tuesday, October 6");
+  await expect(page.getByLabel("Day options, Tuesday, October 6", { exact: true })).toBeVisible();
 });
 
 test("refreshes Today's date on resume and an overnight reopen", async ({ page }) => {
@@ -188,12 +187,12 @@ test("refreshes Today's date on resume and an overnight reopen", async ({ page }
   await page.getByRole("button", { name: "Complete Sunlight", exact: true }).click();
   await page.clock.setFixedTime(new Date("2026-10-06T15:00:00Z"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Tuesday, October 6");
-  await expect(page.locator(".progress-ring strong")).toHaveText("0");
+  await expect(page.getByLabel("Day options, Tuesday, October 6", { exact: true })).toBeVisible();
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("0 of 6");
   await page.clock.setFixedTime(new Date("2026-10-07T15:00:00Z"));
   await page.reload();
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Wednesday, October 7");
-  await expect(page.locator(".progress-ring strong")).toHaveText("0");
+  await expect(page.getByLabel("Day options, Wednesday, October 7", { exact: true })).toBeVisible();
+  await expect(page.locator("#dayProgressTitle strong")).toHaveText("0 of 6");
 });
 
 test("keeps a before-midnight time edit attached to its original day", async ({ page }) => {
@@ -205,7 +204,7 @@ test("keeps a before-midnight time edit attached to its original day", async ({ 
   await page.clock.fastForward(40_000);
   await wake.fill("06:45");
   await wake.blur();
-  await expect(page.locator(".date-toolbar-label strong")).toHaveText("Tuesday, October 6");
+  await expect(page.getByLabel("Day options, Tuesday, October 6", { exact: true })).toBeVisible();
   await expect(wake).toHaveValue("");
   await page.getByRole("button", { name: "Previous day", exact: true }).click();
   await expect(wake).toHaveValue("06:45");

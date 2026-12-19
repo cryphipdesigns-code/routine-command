@@ -1,8 +1,8 @@
 # Routine Command
 
-Routine Command follows the theoretical effects of recorded Build and Avoid
-behaviors throughout the day. Today shows those effects on a zero-centered
-timeline alongside measured Apple Health data and daily adherence.
+Routine Command is a habit and Avoid tracker. Today offers quick check-ins
+with optional Apple Health signals. History combines the weekly checklist,
+monthly calendar, and 30-day adherence trends.
 
 ## Included in the MVP
 
@@ -23,11 +23,10 @@ timeline alongside measured Apple Health data and daily adherence.
 - Supabase Row Level Security that isolates every user's records
 - Neutral day exemptions and allowance-day swaps
 - Opt-in Web Push: evening Build check-ins, logged slips/skips, and evidence-based pattern nudges
-- Configurable direct/relentless original challenges with short, sourced motivational quotes
+- Configurable notification tone and quote sources
 - Build-only action badges; separate Avoid confirmations at day's end
-- Persistent secured-day ring and an acknowledged completion receipt
-- Theoretical operating-level chart, editable curves and timed occurrences
-- Local Apple Health import, independent health data backup and dashboard preview
+- Inline day completion and an optional recap
+- Apple Health sync, local import, and independent health data backup
 
 The app starts with editable daily yes/no habits for **15 min Read**,
 **15 min Read Bible**, **BOM**, and **Cold**, alongside the existing examples.
@@ -126,10 +125,11 @@ the Home Screen.
 
 ## Daily check-ins
 
-Today starts with daily progress and the Habits & Avoids checklist. Use **Go to
-Avoids** to jump straight to that group. Health readings and optional daily
-signals are available in a collapsed section on Today and summarized after
-adherence in Trends. Missing health readings do not count against adherence.
+Today starts with progress and a compact checklist. Open **Avoids** to record
+Held or Slipped, and use the date menu to excuse or restore a check-in. For a
+one-time schedule change or swap, open the calendar button on the habit in
+**Habits**. The **History** tab contains the Week, Month, and Trends views.
+Health readings and Daily Signals are optional and stay out of adherence.
 
 The Operating Level experiment is hidden. Existing timed occurrences and curve
 settings are preserved in backups and sync; they do not affect adherence.

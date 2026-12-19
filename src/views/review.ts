@@ -13,7 +13,7 @@ import {
   todayKey,
 } from "../domain/dates";
 import { escapeHtml, formatPercent, formatValue, icon } from "../ui";
-import { activeHabits, emptyState, pageIntro } from "./shared";
+import { activeHabits, emptyState } from "./shared";
 import { renderSignalSummary } from "./signal-summary";
 
 export function renderReview(state: AppState): string {
@@ -33,33 +33,16 @@ export function renderReview(state: AppState): string {
   });
 
   return `
-    <div class="view-stack review-view">
-      ${pageIntro({
-        eyebrow: "Review",
-        title: "See the pattern",
-        copy: "Rest days stay neutral. Only elapsed, scheduled opportunities affect adherence.",
-      })}
-
-      <section class="review-toolbar surface compact-surface">
-        <div class="segmented-control" role="group" aria-label="Review period">
-          <button data-action="review-mode" data-mode="week" class="${isWeek ? "active" : ""}">Week</button>
-          <button data-action="review-mode" data-mode="month" class="${!isWeek ? "active" : ""}">Month</button>
-        </div>
+    <div class="view-stack history-view review-view">
+      ${renderHistoryHeader(state.reviewMode)}
+      <section class="history-toolbar" aria-label="Choose period">
         <div class="period-navigator">
           <button class="icon-button" data-action="shift-review" data-amount="-1" aria-label="Previous period">${icon("chevronLeft")}</button>
           <button class="period-label" data-action="review-today">
             <strong>${isWeek ? escapeHtml(formatWeekRange(start, end)) : escapeHtml(formatMonth(start))}</strong>
-            <span>Return to current</span>
           </button>
           <button class="icon-button" data-action="shift-review" data-amount="1" aria-label="Next period">${icon("chevronRight")}</button>
         </div>
-      </section>
-
-      <section class="metric-strip review-metrics">
-        <article><span>Adherence</span><strong>${formatPercent(summary.adherence)}</strong><small>decided days</small></article>
-        <article><span>Completed</span><strong>${summary.successful}</strong><small>scheduled checks</small></article>
-        <article><span>Missed</span><strong>${summary.missed}</strong><small>elapsed checks</small></article>
-        <article><span>Still open</span><strong>${summary.pending}</strong><small>today only</small></article>
       </section>
 
       ${
@@ -69,10 +52,20 @@ export function renderReview(state: AppState): string {
             : renderMonth(state, habits, start, end)
           : emptyState("No habits yet", "Create a habit to begin building a review history.")
       }
-
-      ${renderSignalSummary(state, start, end, isWeek ? "Weekly signal averages" : "Monthly signal averages")}
+      <p class="history-summary"><strong>${summary.successful} done</strong> <span>· ${summary.missed} missed</span>${summary.pending ? ` <span>· ${summary.pending} open today</span>` : ""}</p>
+      <details class="surface history-signals"><summary>Daily signals</summary>${renderSignalSummary(state, start, end, isWeek ? "Weekly signal averages" : "Monthly signal averages")}</details>
     </div>
   `;
+}
+
+export function renderHistoryHeader(mode: "week" | "month" | "trends"): string {
+  return `<header class="history-header"><h1>History</h1>
+    <div class="segmented-control history-modes" role="group" aria-label="History views">
+      <button data-action="review-mode" data-mode="week" class="${mode === "week" ? "active" : ""}" aria-pressed="${mode === "week"}">Week</button>
+      <button data-action="review-mode" data-mode="month" class="${mode === "month" ? "active" : ""}" aria-pressed="${mode === "month"}">Month</button>
+      <button data-view="trends" class="${mode === "trends" ? "active" : ""}" aria-pressed="${mode === "trends"}">Trends</button>
+    </div>
+  </header>`;
 }
 
 function renderWeek(state: AppState, habits: Habit[], start: string, end: string): string {
@@ -108,7 +101,7 @@ function renderHabitWeekRow(state: AppState, habit: Habit, dates: string[]): str
   });
   return `
     <div class="week-habit-label" style="--habit-color: ${habit.color}">
-      <i></i><span>${escapeHtml(habit.name)}${habit.optional ? '<em class="inline-optional">Optional</em>' : ""}</span><small>${habit.optional ? "Optional" : formatPercent(stats.adherence)}</small>
+      <i></i><span>${escapeHtml(habit.name)}${habit.optional ? '<em class="inline-optional">Optional</em>' : ""}</span>${habit.optional ? "" : `<small>${formatPercent(stats.adherence)}</small>`}
     </div>
     ${dates
       .map((localDate) => {
